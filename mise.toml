@@ -1,0 +1,39 @@
+# Python plus a project venv holding FuseSoC and cocotb, and tasks for the
+# common flows. GHDL, yosys, nextpnr-ecp5, ecppack and openFPGALoader are not
+# managed here: put the OSS CAD Suite's bin/ directory on your PATH.
+
+[tools]
+python = "3.12"
+
+[env]
+_.python.venv = { path = ".venv", create = true }
+
+[tasks.setup]
+description = "Install FuseSoC, cocotb and pytest into .venv"
+run = "pip install -r requirements.txt"
+sources = ["requirements.txt"]
+outputs = { auto = true }
+
+[tasks.test]
+description = "Run the cocotb testbenches in GHDL"
+depends = ["setup"]
+run = "pytest"
+
+[tasks.build]
+description = "Build the ULX3S bitstream"
+depends = ["setup"]
+run = "fusesoc run --build --target ulx3s psloonie"
+
+[tasks.program]
+description = "Load the bitstream into the FPGA (lost at power-off)"
+depends = ["build"]
+run = "openFPGALoader --board ulx3s build/psloonie_*/ulx3s/*.bit"
+
+[tasks.flash]
+description = "Write the bitstream to SPI flash so it loads at power-on"
+depends = ["build"]
+run = "openFPGALoader --board ulx3s --write-flash build/psloonie_*/ulx3s/*.bit"
+
+[tasks.clean]
+description = "Delete build output"
+run = "rm -rf build"
