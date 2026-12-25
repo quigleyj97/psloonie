@@ -7,7 +7,8 @@ filesets:
   # source list lives only here.
   rtl:
     files:
-      - rtl/blinky.vhd
+      - rtl/blinky.vhdl
+      - rtl/cpu/timebase.vhdl
     file_type: vhdlSource-2008
 
   ulx3s_rtl:

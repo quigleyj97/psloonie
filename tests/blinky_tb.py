@@ -1,4 +1,4 @@
-"""cocotb tests for rtl/blinky.vhd."""
+"""cocotb tests for rtl/blinky.vhdl."""
 
 import os
 
