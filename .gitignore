@@ -1,5 +1,6 @@
 /build/
 /.venv/
+/fusesoc_libraries/
 __pycache__/
 .pytest_cache/
 mise.local.toml
