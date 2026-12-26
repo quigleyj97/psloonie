@@ -1,0 +1,17 @@
+CAPI=2:
+name: ::psloonie_usb:0.1.0
+description: Low-speed USB host for one HID device, taken from NESGate
+
+filesets:
+  rtl:
+    files:
+      - rtl/usb_definitions.vhdl
+      - rtl/usb_transmitter.vhdl
+      - rtl/usb_receiver.vhdl
+      - rtl/usb_host.vhdl
+    file_type: vhdlSource-2008
+
+targets:
+  default:
+    filesets: [rtl]
+    toplevel: usb_host

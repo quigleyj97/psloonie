@@ -6,7 +6,7 @@ filesets:
   # tests/harness.py reads the simulation sources from these filesets and the
   # cores they depend on, so the source lists live only in the .core files.
   rtl:
-    depend: ["::psloonie_sdram:0.1.0"]
+    depend: ["::psloonie_hdmi:0.1.0", "::psloonie_sdram:0.1.0", "::psloonie_usb:0.1.0"]
     files:
       - rtl/blinky.vhdl
       - rtl/cpu/timebase.vhdl

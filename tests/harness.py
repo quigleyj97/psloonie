@@ -29,14 +29,18 @@ def run_cocotb(
     test_module: str,
     filesets: list[str],
     extra_sources: Sequence[Path] = (),
+    build_name: str | None = None,
     parameters: Mapping[str, object] | None = None,
     extra_env: Mapping[str, str] | None = None,
 ) -> None:
     """Build `toplevel` with GHDL and run `test_module` with cocotb.
 
     `extra_sources` adds simulation-only VHDL files after `filesets`.
+
+    `build_name` defaults to `toplevel`. Tests with different `parameters` need
+    different ones, so that they can run at the same time.
     """
-    build_dir = ROOT / "build" / "sim" / toplevel
+    build_dir = ROOT / "build" / "sim" / (build_name or toplevel)
     params = dict(parameters or {})
 
     runner = get_runner("ghdl")
@@ -62,6 +66,41 @@ def run_cocotb(
     )
 
 
+def translate_vhdl(entity: str, filesets: list[str], build_dir: Path) -> Path:
+    """Translate `entity` from `filesets` to Verilog with GHDL, as for synthesis."""
+    ghdl_args = [*VHDL_STD, f"--workdir={build_dir}"]
+    for library, path in fileset_files(CORE, filesets):
+        subprocess.run(["ghdl", "-a", *ghdl_args, f"--work={library}", path], check=True)
+    translated = build_dir / f"{entity}.v"
+    with translated.open("w") as out:
+        subprocess.run(["ghdl", "--synth", *ghdl_args, "--out=verilog", entity], stdout=out, check=True)
+    return translated
+
+
+def run_verilog(
+    *,
+    toplevel: str,
+    filesets: list[str],
+    entity: str,
+    verilog_sources: list[Path],
+    timeout: float = 120,
+) -> None:
+    """Run a self-checking (System)Verilog bench on a VHDL `entity`, without cocotb.
+
+    The bench must end with $finish if it passes and $fatal if it doesn't.
+    """
+    build_dir = ROOT / "build" / "sim" / toplevel
+    build_dir.mkdir(parents=True, exist_ok=True)
+    with (build_dir / "lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)  # Released when the file is closed
+        translated = translate_vhdl(entity, filesets, build_dir)
+        binary = build_dir / f"{toplevel}.vvp"
+        subprocess.run(
+            ["iverilog", "-g2012", "-s", toplevel, "-o", binary, translated, *verilog_sources], check=True
+        )
+        subprocess.run(["vvp", "-n", binary], check=True, timeout=timeout)
+
+
 def run_cocotb_mixed(
     *,
     toplevel: str,
@@ -85,12 +124,7 @@ def run_cocotb_mixed(
     build_dir.mkdir(parents=True, exist_ok=True)
     with (build_dir / "lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)  # Released when the file is closed
-        ghdl_args = [*VHDL_STD, f"--workdir={build_dir}"]
-        for library, path in fileset_files(CORE, filesets):
-            subprocess.run(["ghdl", "-a", *ghdl_args, f"--work={library}", path], check=True)
-        translated = build_dir / f"{entity}.v"
-        with translated.open("w") as out:
-            subprocess.run(["ghdl", "--synth", *ghdl_args, "--out=verilog", entity], stdout=out, check=True)
+        translated = translate_vhdl(entity, filesets, build_dir)
 
         runner = get_runner("icarus")
         runner.build(
