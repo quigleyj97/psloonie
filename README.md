@@ -31,7 +31,9 @@ with the `PYTHON` env var.
 
 ## Layout
 
+- `psloonie.core`: the main FuseSoC core
 - `rtl/`: synthesizable VHDL
+- `subcores/*/`: Subblocks that `psloonie` depends on
 - `targets/*/`: board toplevel and pin constraints
 - `tests/`: cocotb testbenches (`*_tb.py`) and their pytest entry points (`test_*.py`)
 - `scripts/ghdl_synth.py`: FuseSoC generator that synthesizes the VHDL into a

@@ -13,6 +13,9 @@ So this runs ``ghdl --synth --out=verilog`` on the named filesets of the calling
 core, then ``yosys synth_<arch>`` on the result, and writes a core that holds
 the JSON netlist.
 
+Filesets may depend on other cores, whose .core files must be next to the
+calling core's or anywhere under its ``subcores/`` directory.
+
 Generator parameters:
     core:     core file, relative to the calling core's root (e.g. psloonie.core)
     filesets: filesets to synthesize, in dependency order
@@ -31,9 +34,25 @@ from pathlib import Path
 import yaml
 
 
+def find_core(root: Path, name: str) -> Path:
+    """Return the .core file in `root` or under `root`/subcores that declares `name`."""
+    for path in [*root.glob("*.core"), *root.glob("subcores/**/*.core")]:
+        if yaml.safe_load(path.read_text())["name"] == name:
+            return path
+    raise LookupError(f"no .core file in {root} or {root / 'subcores'} is named {name!r}")
+
+
 def fileset_files(
-    core_file: Path, filesets: list[str], included: set[str] | None = None
+    core_file: Path,
+    filesets: list[str],
+    root: Path | None = None,
+    included: set[str] | None = None,
 ) -> list[tuple[str, Path]]:
+    """Return (library, path) for the filesets' files, dependencies first.
+
+    Dependencies are looked up from `root`, by default the directory of `core_file`.
+    """
+    root = core_file.parent if root is None else root
     included = set() if included is None else included
     core = yaml.safe_load(core_file.read_text())
     files: list[tuple[str, Path]] = []
@@ -43,12 +62,9 @@ def fileset_files(
             if dependency in included:
                 continue
             included.add(dependency)
-            dependency_file = next(
-                path for path in core_file.parent.glob("*.core")
-                if yaml.safe_load(path.read_text())["name"] == dependency
-            )
+            dependency_file = find_core(root, dependency)
             dependency_filesets = yaml.safe_load(dependency_file.read_text())["targets"]["default"]["filesets"]
-            files.extend(fileset_files(dependency_file, dependency_filesets, included))
+            files.extend(fileset_files(dependency_file, dependency_filesets, root, included))
         library = fileset.get("logical_name", "work")
         for entry in fileset["files"]:
             # Entries are either "path" or {"path": {per-file options}}.

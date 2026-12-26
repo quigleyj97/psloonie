@@ -5,8 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from pathlib import Path
 
-import yaml
 from cocotb_tools.runner import get_runner
+from ghdl_synth import fileset_files
 
 ROOT = Path(__file__).resolve().parents[1]
 CORE = ROOT / "psloonie.core"
@@ -14,14 +14,11 @@ VHDL_STD = ["--std=08"]
 
 
 def fileset_sources(*filesets: str) -> list[Path]:
-    """Return the files of the named filesets, so the core stays the only source list."""
-    declared = yaml.safe_load(CORE.read_text())["filesets"]
-    # Entries are either "path" or {"path": {per-file options}}.
-    return [
-        ROOT / (entry if isinstance(entry, str) else next(iter(entry)))
-        for name in filesets
-        for entry in declared[name]["files"]
-    ]
+    """Return the files of the named filesets and the cores they depend on.
+
+    This keeps the .core files the only source lists.
+    """
+    return [path for _library, path in fileset_files(CORE, list(filesets))]
 
 
 def run_cocotb(

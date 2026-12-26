@@ -3,9 +3,10 @@ name: ::psloonie:0.1.0
 description: Blinky for the ULX3S (Lattice ECP5)
 
 filesets:
-  # tests/harness.py reads the simulation sources from these filesets, so the
-  # source list lives only here.
+  # tests/harness.py reads the simulation sources from these filesets and the
+  # cores they depend on, so the source lists live only in the .core files.
   rtl:
+    depend: ["::psloonie_sdram:0.1.0"]
     files:
       - rtl/blinky.vhdl
       - rtl/cpu/timebase.vhdl
