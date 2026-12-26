@@ -10,6 +10,9 @@ filesets:
     files:
       - rtl/blinky.vhdl
       - rtl/cpu/timebase.vhdl
+      - rtl/cpu_bus.vhdl
+      - rtl/fabric.vhdl
+      - rtl/line_cache.vhdl
     file_type: vhdlSource-2008
 
   ulx3s_rtl:

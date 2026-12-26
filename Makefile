@@ -24,6 +24,8 @@ $(STAMP): requirements.txt | $(BIN)/python
 test: setup
 	$(BIN)/pytest
 
+build: synth-ulx3s
+
 synth-ulx3s: setup
 	$(BIN)/fusesoc run --build --target ulx3s psloonie
 
