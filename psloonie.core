@@ -13,6 +13,8 @@ filesets:
       - rtl/cpu_bus.vhdl
       - rtl/fabric.vhdl
       - rtl/frontend.vhdl
+      - rtl/timers.vhdl
+      - rtl/io.vhdl
       - rtl/line_cache.vhdl
       - rtl/scanout.vhdl
       - rtl/video.vhdl
