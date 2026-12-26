@@ -6,7 +6,7 @@ with FuseSoC, GHDL, yosys, nextpnr-ecp5 and ecppack.
 ## Prerequisites
 
 - [OSS CAD Suite](https://github.com/YosysHQ/oss-cad-suite-build) with its `bin/` on `PATH`
-  (ghdl, yosys, nextpnr-ecp5, ecppack, openFPGALoader)
+  (ghdl, iverilog, yosys, nextpnr-ecp5, ecppack, openFPGALoader)
 - [mise](https://mise.jdx.dev/), which provides Python 3.12
 
 ```sh

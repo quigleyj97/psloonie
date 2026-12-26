@@ -1,0 +1,4 @@
+{
+    // Matches pythonpath in pytest.ini, which Pylance and pyright don't read.
+    "extraPaths": ["tests", "scripts"]
+}

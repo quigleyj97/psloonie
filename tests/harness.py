@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import fcntl
+import subprocess
 from collections.abc import Mapping
 from pathlib import Path
 
@@ -54,3 +56,52 @@ def run_cocotb(
         parameters=params,
         extra_env=dict(extra_env or {}),
     )
+
+
+def run_cocotb_mixed(
+    *,
+    toplevel: str,
+    test_module: str,
+    filesets: list[str],
+    entity: str,
+    verilog_sources: list[Path],
+    build_name: str,
+    parameters: Mapping[str, object] | None = None,
+    extra_env: Mapping[str, str] | None = None,
+) -> None:
+    """Run cocotb tests on a (System)Verilog `toplevel` that instantiates a VHDL `entity`.
+
+    GHDL can't simulate Verilog, so it translates `entity` from `filesets` to
+    Verilog, as it does for synthesis, and Icarus runs that with `verilog_sources`.
+
+    Tests with different `parameters` need different `build_name`s, so that they
+    can run at the same time. Runs that share one take turns.
+    """
+    build_dir = ROOT / "build" / "sim" / build_name
+    build_dir.mkdir(parents=True, exist_ok=True)
+    with (build_dir / "lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)  # Released when the file is closed
+        ghdl_args = [*VHDL_STD, f"--workdir={build_dir}"]
+        for library, path in fileset_files(CORE, filesets):
+            subprocess.run(["ghdl", "-a", *ghdl_args, f"--work={library}", path], check=True)
+        translated = build_dir / f"{entity}.v"
+        with translated.open("w") as out:
+            subprocess.run(["ghdl", "--synth", *ghdl_args, "--out=verilog", entity], stdout=out, check=True)
+
+        runner = get_runner("icarus")
+        runner.build(
+            sources=[translated, *verilog_sources],
+            hdl_toplevel=toplevel,
+            build_dir=build_dir,
+            parameters=dict(parameters or {}),
+            timescale=("1ns", "1ps"),
+            always=True,
+        )
+        runner.test(
+            hdl_toplevel=toplevel,
+            hdl_toplevel_lang="verilog",
+            test_module=test_module,
+            test_dir=build_dir,
+            build_dir=build_dir,
+            extra_env=dict(extra_env or {}),
+        )
