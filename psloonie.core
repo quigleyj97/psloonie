@@ -11,6 +11,8 @@ filesets:
       - rtl/blinky.vhdl
       - rtl/cpu/timebase.vhdl
       - rtl/cpu_bus.vhdl
+      - rtl/dma_reader.vhdl
+      - rtl/dma.vhdl
       - rtl/fabric.vhdl
       - rtl/frontend.vhdl
       - rtl/timers.vhdl
