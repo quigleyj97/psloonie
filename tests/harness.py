@@ -81,22 +81,26 @@ def run_verilog(
     *,
     toplevel: str,
     filesets: list[str],
-    entity: str,
+    entities: list[str],
     verilog_sources: list[Path],
+    build_name: str | None = None,
     timeout: float = 120,
 ) -> None:
-    """Run a self-checking (System)Verilog bench on a VHDL `entity`, without cocotb.
+    """Run a self-checking (System)Verilog bench on VHDL `entities`, without cocotb.
 
     The bench must end with $finish if it passes and $fatal if it doesn't.
+
+    `build_name` defaults to `toplevel`.
     """
-    build_dir = ROOT / "build" / "sim" / toplevel
+    build_dir = ROOT / "build" / "sim" / (build_name or toplevel)
     build_dir.mkdir(parents=True, exist_ok=True)
     with (build_dir / "lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)  # Released when the file is closed
-        translated = translate_vhdl(entity, filesets, build_dir)
+        translated = [translate_vhdl(entity, filesets, build_dir) for entity in entities]
         binary = build_dir / f"{toplevel}.vvp"
         subprocess.run(
-            ["iverilog", "-g2012", "-s", toplevel, "-o", binary, translated, *verilog_sources], check=True
+            ["iverilog", "-g2012", "-s", toplevel, "-o", binary, *translated, *verilog_sources],
+            check=True,
         )
         subprocess.run(["vvp", "-n", binary], check=True, timeout=timeout)
 

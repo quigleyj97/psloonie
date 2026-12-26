@@ -70,6 +70,6 @@ def test_video() -> None:
     run_verilog(
         toplevel="video_tb",
         filesets=["rtl"],
-        entity="hdmi_controller",
+        entities=["hdmi_controller"],
         verilog_sources=[HERE / "video_tb.sv"],
     )
