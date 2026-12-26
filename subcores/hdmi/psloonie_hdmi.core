@@ -1,0 +1,22 @@
+CAPI=2:
+name: ::psloonie_hdmi:0.1.0
+description: HDMI encoder with stereo audio (originally taken from NESGate)
+
+filesets:
+  rtl:
+    files:
+      - rtl/bit_counter.vhdl
+      - rtl/tmds_encoder.vhdl
+      - rtl/tmds_serializer.vhdl
+      - rtl/video_timing.vhdl
+      - rtl/terc4_encoder.vhdl
+      - rtl/packet_assembler.vhdl
+      - rtl/audio_sampler.vhdl
+      - rtl/packet_scheduler.vhdl
+      - rtl/hdmi_controller.vhdl
+    file_type: vhdlSource-2008
+
+targets:
+  default:
+    filesets: [rtl]
+    toplevel: hdmi_controller
