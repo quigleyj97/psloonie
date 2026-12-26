@@ -1,5 +1,8 @@
 # psloonie
 
+[![Tests](https://github.com/quigleyj97/psloonie/actions/workflows/tests.yml/badge.svg)](https://github.com/quigleyj97/psloonie/actions/workflows/tests.yml)
+[![ULX3S synthesis](https://github.com/quigleyj97/psloonie/actions/workflows/ulx3s.yml/badge.svg)](https://github.com/quigleyj97/psloonie/actions/workflows/ulx3s.yml)
+
 VHDL for the ULX3S (Lattice ECP5). Simulated with GHDL and cocotb, and built
 with FuseSoC, GHDL, yosys, nextpnr-ecp5 and ecppack.
 
