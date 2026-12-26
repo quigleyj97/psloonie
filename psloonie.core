@@ -12,6 +12,7 @@ filesets:
       - rtl/cpu/timebase.vhdl
       - rtl/cpu_bus.vhdl
       - rtl/fabric.vhdl
+      - rtl/frontend.vhdl
       - rtl/line_cache.vhdl
     file_type: vhdlSource-2008
 

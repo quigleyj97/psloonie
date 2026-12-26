@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import fcntl
 import subprocess
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 from cocotb_tools.runner import get_runner
@@ -28,16 +28,20 @@ def run_cocotb(
     toplevel: str,
     test_module: str,
     filesets: list[str],
+    extra_sources: Sequence[Path] = (),
     parameters: Mapping[str, object] | None = None,
     extra_env: Mapping[str, str] | None = None,
 ) -> None:
-    """Build `toplevel` from `filesets` with GHDL and run the cocotb tests in `test_module`."""
+    """Build `toplevel` with GHDL and run `test_module` with cocotb.
+
+    `extra_sources` adds simulation-only VHDL files after `filesets`.
+    """
     build_dir = ROOT / "build" / "sim" / toplevel
     params = dict(parameters or {})
 
     runner = get_runner("ghdl")
     runner.build(
-        sources=fileset_sources(*filesets),
+        sources=[*fileset_sources(*filesets), *extra_sources],
         hdl_toplevel=toplevel,
         build_dir=build_dir,
         build_args=VHDL_STD,
