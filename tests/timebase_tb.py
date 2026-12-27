@@ -1,4 +1,4 @@
-"""cocotb tests for rtl/cpu/timebase.vhdl."""
+"""cocotb tests for rtl/timebase.vhdl."""
 
 import random
 

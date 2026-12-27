@@ -9,7 +9,7 @@ filesets:
     depend: ["::psloonie_hdmi:0.1.0", "::psloonie_sdram:0.1.0", "::psloonie_usb:0.1.0"]
     files:
       - rtl/blinky.vhdl
-      - rtl/cpu/timebase.vhdl
+      - rtl/timebase.vhdl
       - rtl/cpu_bus.vhdl
       - rtl/dma_reader.vhdl
       - rtl/dma.vhdl
