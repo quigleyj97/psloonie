@@ -21,6 +21,7 @@ filesets:
       - rtl/timers.vhdl
       - rtl/io.vhdl
       - rtl/line_cache.vhdl
+      - rtl/memcard.vhdl
       - rtl/queues.vhdl
       - rtl/scanout.vhdl
       - rtl/sd_spi.vhdl
