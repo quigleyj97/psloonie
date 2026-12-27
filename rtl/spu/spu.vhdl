@@ -14,8 +14,8 @@ use work.spu_pkg.all;
 -- A voice asks for its next block as soon as it starts one, so a new loop
 -- address written during the last block of a loop is a loop late.
 --
--- There is no SPU interrupt, no capture buffer and no read of the current
--- volumes.
+-- There is no read of the current volumes. The capture buffers raise their
+-- interrupts, but nothing is written to them.
 entity spu is
     port (
         clk         : in std_logic;
@@ -33,13 +33,18 @@ entity spu is
         envx        : out unsigned(15 downto 0);
         ended       : out std_logic_vector(23 downto 0);
 
-        -- Writes to the top 64 KiB of sound RAM, for the reverb unit.
-        store       : in std_logic;
-        store_addr  : in unsigned(15 downto 0);
-        store_be    : in std_logic_vector(3 downto 0);
-        store_data  : in unsigned(31 downto 0);
+        -- The CPU's and DMA's reads and writes of sound RAM, for one clock each.
+        -- ram_be is zero for a read. They are for the interrupt, and for the
+        -- reverb unit's copy.
+        ram_access  : in std_logic;
+        ram_be      : in std_logic_vector(3 downto 0);
+        ram_addr    : in unsigned(18 downto 2);
+        ram_wd      : in unsigned(31 downto 0);
 
-        -- Reads of sound RAM, in lines of 16 bytes. mem_req falls after
+        -- STATX.6. I_STAT.9 is set when it rises.
+        irq         : out std_logic;
+
+        -- The voices' reads of sound RAM, in lines of 16 bytes. mem_req falls after
         -- mem_done.
         mem_req     : out std_logic;
         mem_line    : out unsigned(14 downto 0);
@@ -148,7 +153,9 @@ architecture rtl of spu is
     alias main_volume_r     : u16 is regs(16#02# / 2);
     alias reverb_volume_l   : u16 is regs(16#04# / 2);
     alias reverb_volume_r   : u16 is regs(16#06# / 2);
+    alias irq_addr          : u16 is regs(16#24# / 2);
     alias attr              : u16 is regs(16#2a# / 2);
+    alias ram_ctrl          : u16 is regs(16#2c# / 2);
     alias cd_volume_l       : u16 is regs(16#30# / 2);
     alias cd_volume_r       : u16 is regs(16#32# / 2);
     signal modulated        : std_logic_vector(23 downto 0);
@@ -183,6 +190,7 @@ architecture rtl of spu is
         fraction    : unsigned(11 downto 0);
         at_end      : std_logic;
         repeats     : std_logic;
+        block_addr  : u16;
         next_addr   : u16;
         loop_addr   : u16;
         -- Software set loop_addr, so loop start flags don't.
@@ -203,6 +211,7 @@ architecture rtl of spu is
         fraction    => (others => '0'),
         at_end      => '0',
         repeats     => '0',
+        block_addr  => (others => '0'),
         next_addr   => (others => '0'),
         loop_addr   => (others => '0'),
         loop_locked => '0'
@@ -225,6 +234,14 @@ architecture rtl of spu is
     signal end_block        : std_logic;
     signal late             : std_logic;
     signal underrun         : std_logic;
+
+    -- What reads or writes the interrupt address.
+    signal voice_hit        : std_logic;
+    signal capture_hit      : std_logic;
+    signal reverb_hit       : std_logic;
+    signal ram_hit          : std_logic;
+    -- The halfword each capture buffer is at.
+    signal capture_pos      : unsigned(8 downto 0);
 
     signal noise            : u16;
     signal noise_timer      : unsigned(16 downto 0);
@@ -284,6 +301,7 @@ architecture rtl of spu is
     signal block_ready      : std_logic;
     signal block_flags      : unsigned(2 downto 0);
 
+    signal reverb_store     : std_logic;
     signal reverb_start     : std_logic;
     signal reverb_busy      : std_logic;
     signal reverb_in_l      : s16;
@@ -370,6 +388,7 @@ begin
             sample      => sample_wd
         );
 
+    reverb_store <= ram_access when ram_addr(18 downto 16) = "111" else '0';
     reverb : entity work.spu_reverb
         port map (
             clk         => clk,
@@ -384,10 +403,12 @@ begin
             busy        => reverb_busy,
             out_l       => reverb_out_l,
             out_r       => reverb_out_r,
-            store       => store,
-            store_addr  => store_addr,
-            store_be    => store_be,
-            store_data  => store_data
+            irq_addr    => irq_addr,
+            irq_hit     => reverb_hit,
+            store       => reverb_store,
+            store_addr  => ram_addr(15 downto 2),
+            store_be    => ram_be,
+            store_data  => ram_wd
         );
 
     envelope : entity work.spu_envelope
@@ -404,6 +425,30 @@ begin
             new_level   => new_level,
             new_counter => new_counter
         );
+
+    -- In every tick, a voice reads the header of its block and the halfword that
+    -- has its position. An address in units of 8 bytes is that of the header, or
+    -- of samples 12 to 15.
+    voice_hit <= '1' when state = s_0 and playing = '1' and
+                          (irq_addr = v.block_addr or
+                           (irq_addr = v.block_addr + 1 and v.position(4 downto 2) = 3)) else '0';
+    -- The four buffers of 400h bytes from address 0 are all at the same place.
+    capture_hit <= '1' when state = s_idle and sample_tick = '1' and ram_ctrl(3 downto 2) /= 0 and
+                            irq_addr(15 downto 9) = 0 and irq_addr(6 downto 0) & "00" = capture_pos else '0';
+    ram_hit <= '1' when ram_access = '1' and ram_addr = irq_addr & '0' and ram_be /= "1100" else '0';
+
+    process(clk)
+    begin
+        if rising_edge(clk) then
+            if (voice_hit or capture_hit or reverb_hit or ram_hit) = '1' and attr(15) = '1' then
+                irq <= '1';
+            end if;
+            -- The enable bit also acknowledges.
+            if attr(6) = '0' or reset = '1' then
+                irq <= '0';
+            end if;
+        end if;
+    end process;
 
     -- The envelope unit takes the voice's envelope in s_0 and its volumes in
     -- s_1 and s_2, then the main volumes in s_main_0 and s_main_1.
@@ -574,6 +619,7 @@ begin
                                      (noise(15) xor noise(12) xor noise(11) xor noise(10) xor '1');
                         end if;
                         noise_timer <= noise_timer + 1;
+                        capture_pos <= capture_pos + 1;
                         mix_l <= (others => '0');
                         mix_r <= (others => '0');
                         echo_l <= (others => '0');
@@ -729,6 +775,7 @@ begin
                             underrun <= '1';
                         end if;
                         w.half := not w.half;
+                        w.block_addr := w.next_addr;
                         w.at_end := block_flags(0);
                         w.repeats := block_flags(1);
                         if block_flags(2) = '1' and w.loop_locked = '0' then
@@ -840,6 +887,7 @@ begin
                 underrun <= '0';
                 noise <= (others => '0');
                 noise_timer <= (others => '0');
+                capture_pos <= (others => '0');
                 main_level_l <= (others => '0');
                 main_counter_l <= (others => '0');
                 main_level_r <= (others => '0');

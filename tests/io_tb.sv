@@ -1,6 +1,6 @@
 // Test bench for the IO controller
 module io_tb;
-    reg clk=0,reset=1,tick=1,access=0,gpu_irq=0;
+    reg clk=0,reset=1,tick=1,access=0,gpu_irq=0,spu_irq=0;
     always #5 clk=!clk;
     reg [11:0] addr=0;
     reg [3:0] be=0;
@@ -62,6 +62,12 @@ module io_tb;
         store('h070,0); repeat(2) @(negedge clk);
         if(irq) $fatal(1,"Relatched level");
         gpu_irq=0;
+        store('h074,'h200); store('h070,0); spu_irq=1; @(negedge clk);
+        addr='h070; #1;
+        if(!irq || rd[10:0]!=='h200) $fatal(1,"IRQ9: %x",rd);
+        store('h070,'hfdff); repeat(2) @(negedge clk);
+        if(irq) $fatal(1,"IRQ9 again without a new request");
+        spu_irq=0;
         store('h074,'h80);
         store('h04e,'h88);
         store('h04a,'h1003);

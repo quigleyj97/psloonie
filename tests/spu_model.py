@@ -5,6 +5,9 @@ at the next one, as in the RTL. A voice stays silent for four ticks after Key On
 while the RTL fetches and decodes its first block. Voices read the whole 512 KiB
 of sound RAM, but the reverb unit works on its own copy of the top 64 KiB, which
 CPU writes update and which reverb writes never leave.
+
+The interrupt follows what the hardware reads and writes in a tick, rather than
+when the RTL fetches a block. Nothing is written to the capture buffers.
 """
 
 # The table of psx-spx, "4-Point Gaussian Interpolation". Kept apart from the copy
@@ -127,6 +130,7 @@ class Voice:
         self.left, self.right = Sweep(), Sweep()
         self.loop = 0
         self.locked = False
+        self.address = 0
         self.flags = 0
         self.pos = 0
         self.frac = 0
@@ -184,6 +188,8 @@ class Spu:
         self.regs: dict[int, int] = {}
         self.kon = self.koff = 0
         self.endx = 0
+        self.irq = False
+        self.capture = 0
         self.noise = 0
         self.noise_timer = 0
         self.main = [Sweep(), Sweep()]
@@ -194,8 +200,20 @@ class Spu:
         self.rev_phase = 0
         self.reverb_out: tuple[int, int] = (0, 0)
 
+    def touch(self, address):
+        """Read or write the halfword at address."""
+        if address == self.reg(0x1a4) * 8 and self.reg(0x1aa) & 0x8040 == 0x8040:
+            self.irq = True
+
+    def load(self, address):
+        """CPU or DMA read of 32 bits of sound RAM."""
+        self.touch(address)
+        self.touch(address + 2)
+
     def store(self, address, data):
         """CPU or DMA write to sound RAM."""
+        for i in range(0, len(data), 2):
+            self.touch(address + i)
         self.ram[address:address + len(data)] = data
         for i, b in enumerate(data):
             if address + i >= 0x70000:
@@ -226,6 +244,8 @@ class Spu:
             self.koff |= (value & 0xff) << 16
         elif offset == 0x1a2:
             self.buffer = value * 8
+        elif offset == 0x1aa and not value & 0x40:
+            self.irq = False
 
     def bits(self, offset):
         return self.reg(offset) | (self.reg(offset + 2) & 0xff) << 16
@@ -255,6 +275,10 @@ class Spu:
         kon, koff = self.kon, self.koff
         self.kon = self.koff = 0
         self.noise_tick()
+        if self.reg(0x1ac) & 0xc:
+            for start in range(0, 0x1000, 0x400):
+                self.touch(start + 2 * self.capture)
+        self.capture = (self.capture + 1) % 0x200
         pmon, non, eon = self.bits(0x190), self.bits(0x194), self.bits(0x198)
         audible = attr & 0xc000 == 0xc000
         mix = [0, 0]
@@ -280,6 +304,8 @@ class Spu:
                 if v.wait == 0:
                     self.advance_block(v)
             else:
+                self.touch(v.address * 8)
+                self.touch((v.address * 8 + 2 + v.pos // 4 * 2) % len(self.ram))
                 i = v.frac >> 4
                 s = v.window + v.block
                 p = v.pos
@@ -335,7 +361,7 @@ class Spu:
         """Move to the decoded next block and decode the one after it."""
         address, flags, samples = v.next
         v.window = v.block[25:]
-        v.flags, v.block = flags, samples
+        v.address, v.flags, v.block = address, flags, samples
         if flags & 4 and not v.locked:
             v.loop = address
         following = v.loop if flags & 1 else (address + 2) & 0xffff
@@ -373,10 +399,15 @@ class Spu:
         return a & 0x7fffe
 
     def rd(self, offset):
+        self.touch(self.addr(offset))
         a = self.addr(offset) & 0xfffe
         return s16(self.rram[a] | self.rram[a + 1] << 8)
 
-    def wr(self, offset, value):
+    def wr(self, offset, value, enabled):
+        """Write to the work area, or read it if the reverb is off."""
+        self.touch(self.addr(offset))
+        if not enabled:
+            return
         a = self.addr(offset) & 0xfffe
         self.rram[a] = value & 0xff
         self.rram[a + 1] = (value >> 8) & 0xff
@@ -395,12 +426,11 @@ class Spu:
         viir, vwall, vapf1, vapf2 = r(0x04), r(0x0e), r(0x10), r(0x12)
         dapf1, dapf2 = m(0x00), m(0x02)
         lin = clamp16(mul(x, vin))
-        if enabled:
-            for dst, src in ((msame, dsame), (mdiff, ddiff)):
-                prev = self.rd(dst - 2)
-                t = clamp16(lin + mul(self.rd(src), vwall) - prev)
-                t = clamp16(mul(t, viir) + prev)
-                self.wr(dst, t)
+        for dst, src in ((msame, dsame), (mdiff, ddiff)):
+            prev = self.rd(dst - 2)
+            t = clamp16(lin + mul(self.rd(src), vwall) - prev)
+            t = clamp16(mul(t, viir) + prev)
+            self.wr(dst, t, enabled)
         acc = 0
         for k, c in enumerate(combs):
             acc += mul(self.rd(c), r(0x06 + 2 * k))
@@ -408,7 +438,6 @@ class Spu:
         for dst, disp, vol in ((apf1, dapf1, vapf1), (apf2, dapf2, vapf2)):
             a = self.rd(dst - disp)
             acc = clamp16(acc - mul(vol, a))
-            if enabled:
-                self.wr(dst, acc)
+            self.wr(dst, acc, enabled)
             acc = clamp16(mul(acc, vol) + a)
         return acc

@@ -94,7 +94,9 @@ class Scenario:
         self.write_pair(0, 0x190, 0x4081, 0x0010)
         self.write_pair(0, 0x194, 0x0020, 0x0040)
         self.write_pair(0, 0x198, 0x0f3f, 0x0081)
-        self.write(0, 0x1aa, 0xc000 | 12 << 10 | 1 << 8 | 0x85)
+        self.write(0, 0x1ac, 0x0004)
+        attr = 0xc000 | 12 << 10 | 1 << 8 | 0xc5
+        self.write(0, 0x1aa, attr)
         for n in range(24):
             self.set_voice(0, n)
         self.write_pair(1, 0x188, 0xffff, 0x00ff)
@@ -120,7 +122,8 @@ class Scenario:
             elif roll < 0.17:
                 self.write(tick, 16 * n + 4, rng.randrange(0x10000))
             elif roll < 0.18:
-                self.write(tick, 0x1aa, rng.choice((0xc081, 0x8080, 0xc085, 0xc005)) | rng.randrange(0x40) << 8)
+                attr = rng.choice((0xc0c1, 0x8080, 0xc0c5, 0xc045, 0x40c5)) | rng.randrange(0x40) << 8
+                self.write(tick, 0x1aa, attr)
             elif roll < 0.20:
                 self.write(tick, 0x180 + 2 * rng.randrange(2), self.volume())
             elif roll < 0.22:
@@ -139,6 +142,33 @@ class Scenario:
                     self.write_pair(t, 0x188, 0xffff, 0x00ff)
             elif roll < 0.30:
                 self.stim.append((tick, "R", rng.randrange(0x100) * 4, rng.getrandbits(32)))
+
+            if rng.random() < 0.1:
+                self.interrupt(tick)
+            if rng.random() < 0.1:
+                self.write(tick, 0x1aa, attr & ~0x40)
+                self.write(tick, 0x1aa, attr)
+
+    def interrupt(self, tick):
+        """Set an interrupt address that something may read or write."""
+        rng = self.rng
+        roll = rng.random()
+        if roll < 0.5:
+            self.write(tick, 0x1a4, rng.choice(self.samples) + rng.randrange(6))
+        elif roll < 0.6:
+            self.write(tick, 0x1a4, rng.randrange(0x200))
+            self.write(tick, 0x1ac, rng.choice((0x0000, 0x0004, 0x0008)))
+        elif roll < 0.8:
+            self.write(tick, 0x1a4, rng.randrange(0xe000, 0x10000))
+        else:
+            # Next to an access, or at it.
+            address = 0x8000 + rng.randrange(0x400) * 4
+            self.write(tick, 0x1a4, address // 8 + rng.choice((0, 0, 0, 1)))
+            kind = rng.choice("SHT")
+            if kind == "H":
+                self.stim.append((tick, kind, address + rng.choice((0, 2)), rng.getrandbits(16)))
+            else:
+                self.stim.append((tick, kind, address, rng.getrandbits(32)))
 
     def reverb(self, tick, area, registers):
         self.write(tick, 0x1a2, area)
@@ -161,11 +191,14 @@ class Scenario:
         for tick in range(10, last):
             if tick % 8 < 2:
                 for _ in range(120):
-                    self.store(tick, "C", rng.randrange(0x40) * 4)
+                    self.store(tick, "C", 0x70000 + rng.randrange(0x40) * 4)
             elif rng.random() < 0.2:
-                self.store(tick, "S", 0x940 + rng.randrange(0x1000) * 4)
-        # Listen to what those wrote: only echoes from the start of the work
-        # area, which now has that at its start.
+                self.store(tick, "S", 0x70940 + rng.randrange(0x1000) * 4)
+        # These are not in the unit's copy, but 60000h below it.
+        for _ in range(16):
+            self.store(last - 1, "S", 0x10000 + rng.randrange(0x40) * 4)
+        # Listen to what the writes before those left: only echoes from the start
+        # of the work area, which now has them at its start.
         self.reverb(last, 0xe000, [0, 0, 0, 0x7fff, 0, 0, 0, 0] + [0] * 24)
 
     def random_reverb(self):
@@ -180,7 +213,7 @@ class Scenario:
             self.reverb(tick, area, registers)
 
     def model(self):
-        """Return the left, right, ENVX and ENDX that spu_tb.sv should log for each tick."""
+        """Return the lines that spu_tb.sv should log."""
         spu = spu_model.Spu(bytearray(self.ram))
         rows = []
         stim = iter(self.stim)
@@ -196,20 +229,25 @@ class Scenario:
                     spu.write(address, value & 0xffff)
                     spu.write(address + 2, value >> 16)
                 elif kind in "SC":
-                    spu.store(0x70000 + address, value.to_bytes(4, "little"))
+                    spu.store(address, value.to_bytes(4, "little"))
+                elif kind == "H":
+                    spu.store(address, value.to_bytes(2, "little"))
+                elif kind == "T":
+                    spu.load(address)
                 row = next(stim, None)
 
         for tick in range(self.ticks):
-            take(tick, "WDRS")
+            take(tick, "WDRSHT")
             spu.cd = self.cd[tick]
             left, right = spu.tick()
-            rows.append((left, right, spu.voices[tick % 24].level & 0xffff, spu.endx))
             take(tick, "LC")
+            envx = spu.voices[tick % 24].level & 0xffff
+            rows.append(f"{left} {right} {envx:04x} {spu.endx:06x} {spu.irq:d}")
         assert row is None
         return rows
 
     def save(self, directory: Path) -> None:
-        order = {"W": 0, "D": 0, "R": 0, "S": 0, "L": 1, "C": 2}
+        order = {"W": 0, "D": 0, "R": 0, "S": 0, "H": 0, "T": 0, "L": 1, "C": 2}
         self.stim.sort(key=lambda x: (x[0], order[x[1]]))
         with open(directory / "ram.hex", "w") as f:
             f.writelines(self.ram[i : i + 16][::-1].hex() + "\n" for i in range(0, len(self.ram), 16))
@@ -241,10 +279,9 @@ def check(scenario: Scenario, directory: Path, name: str, **plusargs: int) -> No
     lines, overrun = simulate(directory, name, ticks=scenario.ticks, **plusargs)
     assert not overrun
     assert len(lines) == scenario.ticks
-    for tick, (got, (left, right, envx, ended)) in enumerate(zip(lines, expected)):
-        want = f"{left} {right} {envx:04x} {ended:06x}"
+    for tick, (got, want) in enumerate(zip(lines, expected)):
         assert got == want, f"tick {tick}: rtl {got} model {want}"
-    assert len({left for left, *_ in expected}) > scenario.ticks // 2
+    assert len(set(lines)) > scenario.ticks // 2
 
 
 @pytest.mark.parametrize("seed", range(3))
@@ -282,15 +319,84 @@ def test_spu_rates_that_never_step(tmp_path: Path) -> None:
         write(tick, 0x00a, shift)  # Release
         write(tick, 0x01a, 0x4000 | rate << 6)  # Sustain, falling
     scenario.save(tmp_path)
-    rows = scenario.model()
-    assert {rows[tick][2] for tick in range(24, 330, 24)} == {0x7fff}
+    expected = scenario.model()
+    assert {expected[tick].split()[2] for tick in range(24, 330, 24)} == {"7fff"}
     lines, _ = simulate(tmp_path, "never", ticks=scenario.ticks)
-    assert lines == [f"{left} {right} {envx:04x} {ended:06x}" for left, right, envx, ended in rows]
+    assert lines == expected
+
+
+def test_spu_interrupt(tmp_path: Path) -> None:
+    """Each thing that raises the interrupt, at ticks worked out by hand."""
+    scenario = Scenario(8, 600)
+    write = scenario.write
+
+    def expect(tick, address, attr=0xc040):
+        # Acknowledge, then wait for this address.
+        write(tick, 0x1a4, address // 8)
+        write(tick, 0x1aa, attr & ~0x40)
+        write(tick, 0x1aa, attr)
+
+    write(0, 0x1ac, 0x0004)
+    # The right CD buffer gets its halfword 64 in tick 64.
+    expect(0, 0x0480)
+    # A voice started in tick 71 plays the first of its 28 samples a block in
+    # tick 75.
+    write(70, 0x004, 0x1000)
+    write(70, 0x006, 0x1000 // 8)
+    write(71, 0x188, 0x0001)
+    expect(70, 0x1030)  # 75 + 3 * 28 = 159
+    expect(190, 0x1058)  # Sample 12 of the block at 75 + 5 * 28: 227
+    # Writes and reads.
+    expect(240, 0x8000)
+    scenario.stim.append((245, "S", 0x8004, 0))
+    scenario.stim.append((247, "H", 0x8002, 0))
+    scenario.stim.append((250, "H", 0x8000, 0))
+    expect(255, 0x8000)
+    scenario.stim.append((260, "T", 0x8000, 0))
+    # Not with the SPU or the interrupt off.
+    expect(265, 0x8000, 0x4040)
+    scenario.stim.append((270, "T", 0x8000, 0))
+    expect(275, 0x8000, 0x8000)
+    scenario.stim.append((280, "T", 0x8000, 0))
+    # The left side runs in even ticks, and moves 2 bytes each time. It gets to
+    # 40h bytes in 32 of them. That goes for a reflection too, though the reverb
+    # is off. Then it goes on to the other halfwords of the same 8 bytes.
+    scenario.reverb(300, 0x41000 // 8, [0] * 16 + [0x80 // 8] + [0] * 15)
+    expect(300, 0x410c0)
+    expect(365, 0x410c0)
+    # The capture buffers are off when they get to the same place again.
+    expect(370, 0x0480)
+    write(370, 0x1ac, 0x0000)
+
+    scenario.save(tmp_path)
+    lines, _ = simulate(tmp_path, "interrupt", ticks=scenario.ticks)
+    assert lines == scenario.model()
+    irq = [line.endswith("1") for line in lines]
+    assert [tick for tick in range(1, 600) if irq[tick] and not irq[tick - 1]] == [64, 159, 227, 250, 260, 364]
+
+
+def test_spu_interrupt_repeats(tmp_path: Path) -> None:
+    # A voice goes on reading its block, so an interrupt that is acknowledged
+    # early comes back until the block ends.
+    scenario = Scenario(9, 60)
+    write = scenario.write
+    write(0, 0x004, 0x1000)
+    write(0, 0x006, 0x1000 // 8)
+    write(0, 0x188, 0x0001)
+    write(0, 0x1a4, 0x1000 // 8)
+    for tick in range(60):
+        write(tick, 0x1aa, 0xc000)
+        write(tick, 0x1aa, 0xc040)
+    scenario.save(tmp_path)
+    lines, _ = simulate(tmp_path, "interrupt_repeats", ticks=scenario.ticks)
+    assert [tick for tick, line in enumerate(lines) if line.endswith("1")] == list(range(4, 32))
 
 
 def test_spu_reset(tmp_path: Path) -> None:
     scenario = Scenario(5, 200)
     scenario.play()
+    # The capture buffers start over: they get here in tick 4.
+    scenario.write(1, 0x1a4, 0x0001)
     scenario.reverb(0, BIOS_AREA, BIOS_REVERB)
     check(scenario, tmp_path, "reset", restart=150)
 

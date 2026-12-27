@@ -24,7 +24,7 @@ module memcard_tb;
     wire card_select, card_send, card_speaks, card_answer, card_hold;
     wire [7:0] card_tx, card_reply;
     io devices(.tick(!stopped),.access_en(access),.buttons(16'hbfbf),.gpu_irq(1'b0),.cd_irq(1'b0),
-        .dma_irq(1'b0),.video_mode(7'h27),.vblank(),.odd(),.shown(),.*);
+        .dma_irq(1'b0),.spu_irq(1'b0),.video_mode(7'h27),.vblank(),.odd(),.shown(),.*);
     memcard dut(.tick(!stopped),.host_wait(paused),.mc_present(present),.*);
 
     reg rx_valid=0, request=0;

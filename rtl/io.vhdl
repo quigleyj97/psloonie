@@ -18,6 +18,7 @@ entity io is
         gpu_irq     : in std_logic;
         cd_irq      : in std_logic;
         dma_irq     : in std_logic;
+        spu_irq     : in std_logic;
         irq         : out std_logic;
 
         -- The parameter of the GPU's GP1(08h) command.
@@ -287,7 +288,7 @@ begin
         end if;
     end process;
 
-    lines <= "000" & joy_irq & unsigned(timer_irq) & dma_irq & cd_irq & gpu_irq & vblank;
+    lines <= '0' & spu_irq & '0' & joy_irq & unsigned(timer_irq) & dma_irq & cd_irq & gpu_irq & vblank;
     irq <= or (stat and mask);
 
     process(clk)

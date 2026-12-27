@@ -21,7 +21,7 @@ entity spu_reverb is
         reg_we      : in std_logic_vector(1 downto 0);
         reg_addr    : in unsigned(9 downto 2);
         reg_data    : in unsigned(31 downto 0);
-        -- When off, the unit runs but doesn't write to the work area.
+        -- When off, the unit runs but reads the work area where it would write.
         enable      : in std_logic;
 
         -- The input must hold while busy.
@@ -32,9 +32,14 @@ entity spu_reverb is
         out_l       : out s16;
         out_r       : out s16;
 
+        -- irq_hit is high for a clock when the unit reads or writes the 16 bits at
+        -- irq_addr, in units of 8 bytes.
+        irq_addr    : in u16;
+        irq_hit     : out std_logic;
+
         -- Writes to the top 64 KiB of sound RAM.
         store       : in std_logic;
-        store_addr  : in unsigned(15 downto 0);
+        store_addr  : in unsigned(15 downto 2);
         store_be    : in std_logic_vector(3 downto 0);
         store_data  : in unsigned(31 downto 0)
     );
@@ -126,7 +131,8 @@ architecture rtl of spu_reverb is
     signal position         : unsigned(18 downto 0);
     signal area_even        : u16_array(0 to 16383);
     signal area_odd         : u16_array(0 to 16383);
-    signal area_addr        : unsigned(14 downto 0);
+    signal area_addr        : unsigned(18 downto 1);
+    signal area_access      : std_logic;
     signal area_wa          : unsigned(13 downto 0);
     signal area_wd          : s16;
     signal area_rd          : s16;
@@ -238,14 +244,14 @@ begin
     end process;
 
     -- The CPU and DMA write first; s_write waits for them.
-    area_wa <= store_addr(15 downto 2) when store = '1' else area_addr(14 downto 1);
+    area_wa <= store_addr when store = '1' else area_addr(15 downto 2);
     even_we <= store_be(0) when store = '1' else
-               '1' when state = s_write and area_addr(0) = '0' else '0';
+               '1' when state = s_write and area_addr(1) = '0' else '0';
     odd_we <= store_be(2) when store = '1' else
-              '1' when state = s_write and area_addr(0) = '1' else '0';
+              '1' when state = s_write and area_addr(1) = '1' else '0';
     even_wd <= store_data(15 downto 0) when store = '1' else unsigned(area_wd);
     odd_wd <= store_data(31 downto 16) when store = '1' else unsigned(area_wd);
-    area_rd <= signed(even_rd) when area_addr(0) = '0' else signed(odd_rd);
+    area_rd <= signed(even_rd) when area_addr(1) = '0' else signed(odd_rd);
 
     process(clk)
     begin
@@ -256,10 +262,12 @@ begin
             if odd_we = '1' then
                 area_odd(to_integer(area_wa)) <= odd_wd;
             end if;
-            even_rd <= area_even(to_integer(area_addr(14 downto 1)));
-            odd_rd <= area_odd(to_integer(area_addr(14 downto 1)));
+            even_rd <= area_even(to_integer(area_addr(15 downto 2)));
+            odd_rd <= area_odd(to_integer(area_addr(15 downto 2)));
         end if;
     end process;
+
+    irq_hit <= area_access when area_addr = irq_addr & "00" else '0';
 
     process(clk)
         variable v          : s16;
@@ -274,7 +282,8 @@ begin
             if a(19) = '1' then
                 a := a + area_start;
             end if;
-            area_addr <= a(15 downto 1);
+            area_addr <= a(18 downto 1);
+            area_access <= '1';
         end procedure;
 
         -- area_rd has the halfword in next_state.
@@ -290,7 +299,11 @@ begin
             address(offset);
             area_wd <= data;
             after_wait <= next_state;
-            state <= s_write;
+            if enable = '1' then
+                state <= s_write;
+            else
+                state <= s_wait;
+            end if;
         end procedure;
 
         -- product has the result in next_state.
@@ -303,6 +316,7 @@ begin
         end procedure;
     begin
         if rising_edge(clk) then
+            area_access <= '0';
             product <= factor_a * factor_b;
             filtering <= filtering(0) & '0';
             if filtering(1) = '1' then
@@ -355,11 +369,7 @@ begin
                     end if;
                 when s_gain =>
                     input <= clamp16(scaled(product));
-                    if enable = '1' then
-                        state <= s_iir_last;
-                    else
-                        state <= s_comb_read;
-                    end if;
+                    state <= s_iir_last;
 
                 -- Reflections, from the same side and then the other one:
                 -- [m] = (input + [d]*vWALL - [m-2])*vIIR + [m-2]
@@ -408,11 +418,7 @@ begin
                 when s_apf_store =>
                     v := clamp16(value - scaled(product));
                     value <= v;
-                    if enable = '1' then
-                        write(reg_offset, v, s_apf_feed);
-                    else
-                        state <= s_apf_feed;
-                    end if;
+                    write(reg_offset, v, s_apf_feed);
                 when s_apf_feed =>
                     multiply(value, reg_volume, s_apf_sum);
                 when s_apf_sum =>
