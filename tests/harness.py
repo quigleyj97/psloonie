@@ -84,6 +84,8 @@ def run_verilog(
     entities: list[str],
     verilog_sources: list[Path],
     build_name: str | None = None,
+    run_dir: Path | None = None,
+    plusargs: Sequence[str] = (),
     timeout: float = 120,
 ) -> None:
     """Run a self-checking (System)Verilog bench on VHDL `entities`, without cocotb.
@@ -91,6 +93,9 @@ def run_verilog(
     The bench must end with $finish if it passes and $fatal if it doesn't.
 
     `build_name` defaults to `toplevel`.
+
+    A bench that reads or writes files does so in `run_dir`, by default the
+    current directory.
     """
     build_dir = ROOT / "build" / "sim" / (build_name or toplevel)
     build_dir.mkdir(parents=True, exist_ok=True)
@@ -102,7 +107,7 @@ def run_verilog(
             ["iverilog", "-g2012", "-s", toplevel, "-o", binary, *translated, *verilog_sources],
             check=True,
         )
-        subprocess.run(["vvp", "-n", binary], check=True, timeout=timeout)
+        subprocess.run(["vvp", "-n", binary, *plusargs], cwd=run_dir, check=True, timeout=timeout)
 
 
 def run_cocotb_mixed(
