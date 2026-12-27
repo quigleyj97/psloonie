@@ -26,6 +26,7 @@ filesets:
       - rtl/scanout.vhdl
       - rtl/sd_spi.vhdl
       - rtl/sd_disc.vhdl
+      - rtl/usb_pad.vhdl
       - rtl/video.vhdl
       - rtl/xa.vhdl
       - rtl/cdrom.vhdl
