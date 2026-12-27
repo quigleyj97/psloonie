@@ -26,6 +26,11 @@ filesets:
       - rtl/scanout.vhdl
       - rtl/sd_spi.vhdl
       - rtl/sd_disc.vhdl
+      - rtl/spu/spu_pkg.vhdl
+      - rtl/spu/spu_envelope.vhdl
+      - rtl/spu/spu_decoder.vhdl
+      - rtl/spu/spu_reverb.vhdl
+      - rtl/spu/spu.vhdl
       - rtl/usb_pad.vhdl
       - rtl/video.vhdl
       - rtl/xa.vhdl
