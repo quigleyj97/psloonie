@@ -23,6 +23,8 @@ filesets:
       - rtl/line_cache.vhdl
       - rtl/queues.vhdl
       - rtl/scanout.vhdl
+      - rtl/sd_spi.vhdl
+      - rtl/sd_disc.vhdl
       - rtl/video.vhdl
       - rtl/xa.vhdl
       - rtl/cdrom.vhdl
