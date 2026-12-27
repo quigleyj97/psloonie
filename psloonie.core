@@ -15,10 +15,13 @@ filesets:
       - rtl/dma.vhdl
       - rtl/fabric.vhdl
       - rtl/frontend.vhdl
+      - rtl/raster.vhdl
+      - rtl/gpu.vhdl
       - rtl/gte.vhdl
       - rtl/timers.vhdl
       - rtl/io.vhdl
       - rtl/line_cache.vhdl
+      - rtl/queues.vhdl
       - rtl/scanout.vhdl
       - rtl/video.vhdl
     file_type: vhdlSource-2008
