@@ -100,7 +100,7 @@ def check(program: Program, directory: Path, **plusargs: int) -> list[list[int]]
     log = []
     segments: list[list[int]] = [[]]
     for line in (directory / "out.txt").read_text().splitlines():
-        kind, value = line[0], int(line, 0)
+        kind, value = line[0], int(line[1:], 16)
         if kind == "O":
             segments[-1].append(value)
         else:
