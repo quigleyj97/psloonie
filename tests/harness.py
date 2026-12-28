@@ -1,4 +1,4 @@
-"""Build and run cocotb testbenches against filesets declared in psloonie.core."""
+"""Build and run testbenches against filesets declared in psloonie.core."""
 
 from __future__ import annotations
 
@@ -68,7 +68,7 @@ def run_cocotb(
 
 def translate_vhdl(entity: str, filesets: list[str], build_dir: Path) -> Path:
     """Translate `entity` from `filesets` to Verilog with GHDL, as for synthesis."""
-    ghdl_args = [*VHDL_STD, f"--workdir={build_dir}"]
+    ghdl_args = [*VHDL_STD, f"--workdir={build_dir}", f"-P{build_dir}"]
     for library, path in fileset_files(CORE, filesets):
         subprocess.run(["ghdl", "-a", *ghdl_args, f"--work={library}", path], check=True)
     translated = build_dir / f"{entity}.v"
@@ -108,6 +108,32 @@ def run_verilog(
             check=True,
         )
         subprocess.run(["vvp", "-n", binary, *plusargs], cwd=run_dir, check=True, timeout=timeout)
+
+
+def build_verilator(
+    *,
+    toplevel: str,
+    filesets: list[str],
+    entities: list[str],
+    verilog_sources: list[Path],
+) -> Path:
+    """Build a self-checking bench like `run_verilog` does, for what is too slow in Icarus.
+
+    Return the executable, which takes plusargs.
+    """
+    build_dir = ROOT / "build" / "sim" / toplevel
+    build_dir.mkdir(parents=True, exist_ok=True)
+    with (build_dir / "lock").open("w") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)  # Released when the file is closed
+        translated = [translate_vhdl(entity, filesets, build_dir) for entity in entities]
+        subprocess.run(
+            [
+                "verilator", "--binary", "-j", "0", "-O3", "-Wno-fatal", "-Wno-lint",
+                "--top-module", toplevel, "--Mdir", build_dir / "obj_dir", *translated, *verilog_sources,
+            ],
+            check=True,
+        )
+    return build_dir / "obj_dir" / f"V{toplevel}"
 
 
 def run_cocotb_mixed(

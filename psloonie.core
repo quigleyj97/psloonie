@@ -39,6 +39,13 @@ filesets:
       - rtl/cdrom.vhdl
     file_type: vhdlSource-2008
 
+  # Apart from rtl, so that only what needs the console compiles the CPU.
+  console:
+    depend: ["::mipsy_cpu:0.1.0"]
+    files:
+      - rtl/psx.vhdl
+    file_type: vhdlSource-2008
+
   ulx3s_rtl:
     files:
       - targets/ulx3s/ulx3s_top.vhd
@@ -69,7 +76,7 @@ generate:
 
 targets:
   default:
-    filesets: [rtl]
+    filesets: [rtl, console]
 
   # The ULX3S comes as 12F/25F/45F/85F: change --85k to match your board.
   ulx3s:

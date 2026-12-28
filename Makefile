@@ -7,7 +7,7 @@ STAMP  := $(VENV)/.requirements-installed
 export PATH := $(abspath $(BIN)):$(PATH)
 
 .DEFAULT_GOAL := help
-.PHONY: help setup test build program flash clean
+.PHONY: help setup libraries test build program flash clean
 
 help:
 	@awk -F ':.*## ' '/^[a-z]+:.*## / { printf "make %-8s %s\n", $$1, $$2 }' $(firstword $(MAKEFILE_LIST))
@@ -21,7 +21,11 @@ $(STAMP): requirements.txt | $(BIN)/python
 	$(BIN)/python -m pip install -r requirements.txt
 	touch $@
 
-test: setup
+# FuseSoC clones the libraries of fusesoc.conf that are missing.
+libraries: setup
+	$(BIN)/fusesoc library list
+
+test: libraries
 	$(BIN)/pytest
 
 build: synth-ulx3s

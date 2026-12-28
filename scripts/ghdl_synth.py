@@ -14,7 +14,8 @@ core, then ``yosys synth_<arch>`` on the result, and writes a core that holds
 the JSON netlist.
 
 Filesets may depend on other cores, whose .core files must be next to the
-calling core's or anywhere under its ``subcores/`` directory.
+calling core's, anywhere under its ``subcores/`` directory, or at the top of a
+library that FuseSoC cloned into ``fusesoc_libraries/``.
 
 Generator parameters:
     core:     core file, relative to the calling core's root (e.g. psloonie.core)
@@ -35,11 +36,15 @@ import yaml
 
 
 def find_core(root: Path, name: str) -> Path:
-    """Return the .core file in `root` or under `root`/subcores that declares `name`."""
-    for path in [*root.glob("*.core"), *root.glob("subcores/**/*.core")]:
-        if yaml.safe_load(path.read_text())["name"] == name:
-            return path
-    raise LookupError(f"no .core file in {root} or {root / 'subcores'} is named {name!r}")
+    """Return the .core file of `root`, its subcores or its libraries that declares `name`."""
+    for pattern in ("*.core", "subcores/**/*.core", "fusesoc_libraries/*/*.core"):
+        for path in root.glob(pattern):
+            if yaml.safe_load(path.read_text())["name"] == name:
+                return path
+    raise LookupError(
+        f"no .core file in {root}, its subcores or its fusesoc_libraries is named {name!r} "
+        "(`make libraries` clones the libraries)"
+    )
 
 
 def fileset_files(
