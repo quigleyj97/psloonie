@@ -1,6 +1,6 @@
 CAPI=2:
 name: ::psloonie:0.1.0
-description: Blinky for the ULX3S (Lattice ECP5)
+description: A PlayStation for the ULX3S (Lattice ECP5)
 
 filesets:
   # tests/harness.py reads the simulation sources from these filesets and the
@@ -11,6 +11,8 @@ filesets:
       - rtl/blinky.vhdl
       - rtl/timebase.vhdl
       - rtl/cpu_bus.vhdl
+      - rtl/crc32_pkg.vhdl
+      - rtl/disc_link.vhdl
       - rtl/dma_reader.vhdl
       - rtl/dma.vhdl
       - rtl/fabric.vhdl
@@ -21,6 +23,7 @@ filesets:
       - rtl/timers.vhdl
       - rtl/io.vhdl
       - rtl/line_cache.vhdl
+      - rtl/loader.vhdl
       - rtl/mdec/mdec_fifo.vhdl
       - rtl/mdec/mdec.vhdl
       - rtl/memcard.vhdl
@@ -33,6 +36,7 @@ filesets:
       - rtl/spu/spu_decoder.vhdl
       - rtl/spu/spu_reverb.vhdl
       - rtl/spu/spu.vhdl
+      - rtl/uart_rx.vhdl
       - rtl/usb_pad.vhdl
       - rtl/video.vhdl
       - rtl/xa.vhdl
@@ -48,6 +52,7 @@ filesets:
 
   ulx3s_rtl:
     files:
+      - targets/ulx3s/ulx3s_clocks.vhdl
       - targets/ulx3s/ulx3s_top.vhd
     file_type: vhdlSource-2008
 
@@ -69,7 +74,7 @@ generate:
     generator: ghdl_synth
     parameters:
       core: psloonie.core
-      filesets: [rtl, ulx3s_rtl]
+      filesets: [rtl, console, ulx3s_rtl]
       top: ulx3s_top
       arch: ecp5
       std: "08"
@@ -78,7 +83,7 @@ targets:
   default:
     filesets: [rtl, console]
 
-  # The ULX3S comes as 12F/25F/45F/85F: change --85k to match your board.
+  # Only the 85F has enough block RAM.
   ulx3s:
     description: ULX3S bitstream via GHDL + yosys (generator), nextpnr-ecp5 and ecppack
     filesets: [ulx3s_constraints]

@@ -66,14 +66,20 @@ def run_cocotb(
     )
 
 
-def translate_vhdl(entity: str, filesets: list[str], build_dir: Path) -> Path:
+def translate_vhdl(
+    entity: str,
+    filesets: list[str],
+    build_dir: Path,
+    generics: Mapping[str, object] | None = None,
+) -> Path:
     """Translate `entity` from `filesets` to Verilog with GHDL, as for synthesis."""
     ghdl_args = [*VHDL_STD, f"--workdir={build_dir}", f"-P{build_dir}"]
     for library, path in fileset_files(CORE, filesets):
         subprocess.run(["ghdl", "-a", *ghdl_args, f"--work={library}", path], check=True)
     translated = build_dir / f"{entity}.v"
+    values = [f"-g{name}={value}" for name, value in (generics or {}).items()]
     with translated.open("w") as out:
-        subprocess.run(["ghdl", "--synth", *ghdl_args, "--out=verilog", entity], stdout=out, check=True)
+        subprocess.run(["ghdl", "--synth", *ghdl_args, *values, "--out=verilog", entity], stdout=out, check=True)
     return translated
 
 
@@ -83,6 +89,7 @@ def run_verilog(
     filesets: list[str],
     entities: list[str],
     verilog_sources: list[Path],
+    generics: Mapping[str, Mapping[str, object]] | None = None,
     build_name: str | None = None,
     run_dir: Path | None = None,
     plusargs: Sequence[str] = (),
@@ -91,6 +98,8 @@ def run_verilog(
     """Run a self-checking (System)Verilog bench on VHDL `entities`, without cocotb.
 
     The bench must end with $finish if it passes and $fatal if it doesn't.
+
+    `generics` gives values to the generics of an entity: {entity: {name: value}}.
 
     `build_name` defaults to `toplevel`.
 
@@ -101,7 +110,9 @@ def run_verilog(
     build_dir.mkdir(parents=True, exist_ok=True)
     with (build_dir / "lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)  # Released when the file is closed
-        translated = [translate_vhdl(entity, filesets, build_dir) for entity in entities]
+        translated = [
+            translate_vhdl(entity, filesets, build_dir, (generics or {}).get(entity)) for entity in entities
+        ]
         binary = build_dir / f"{toplevel}.vvp"
         subprocess.run(
             ["iverilog", "-g2012", "-s", toplevel, "-o", binary, *translated, *verilog_sources],
@@ -116,6 +127,7 @@ def build_verilator(
     filesets: list[str],
     entities: list[str],
     verilog_sources: list[Path],
+    generics: Mapping[str, Mapping[str, object]] | None = None,
 ) -> Path:
     """Build a self-checking bench like `run_verilog` does, for what is too slow in Icarus.
 
@@ -125,7 +137,9 @@ def build_verilator(
     build_dir.mkdir(parents=True, exist_ok=True)
     with (build_dir / "lock").open("w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)  # Released when the file is closed
-        translated = [translate_vhdl(entity, filesets, build_dir) for entity in entities]
+        translated = [
+            translate_vhdl(entity, filesets, build_dir, (generics or {}).get(entity)) for entity in entities
+        ]
         subprocess.run(
             [
                 "verilator", "--binary", "-j", "0", "-O3", "-Wno-fatal", "-Wno-lint",

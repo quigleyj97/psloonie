@@ -84,6 +84,12 @@ architecture rtl of sdram_controller is
     signal lane         : std_logic_vector(7 downto 0);
     signal write_pipe   : std_logic_vector(6 downto 0);
     signal incoming     : unsigned(15 downto 0);
+    -- Capture read data in the ECP5's pins. The delay from there to the fabric
+    -- is not checked, and changes by nanoseconds from one route to the next.
+    attribute syn_useioff : boolean;
+    attribute ioff_dir  : string;
+    attribute syn_useioff of incoming : signal is true;
+    attribute ioff_dir of incoming : signal is "input";
     signal data_shift   : unsigned(127 downto 0);
     signal mask_shift   : std_logic_vector(15 downto 0);
     signal scan_position: unsigned(9 downto 0);
