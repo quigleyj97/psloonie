@@ -126,6 +126,7 @@ architecture rtl of dma is
     signal reader_keep      : std_logic;
     signal reader_have      : std_logic;
     signal reader_word      : unsigned(31 downto 0);
+    signal reader_waiting   : std_logic;
     signal reader_req       : std_logic;
     signal reader_addr      : unsigned(20 downto 2);
     signal more             : std_logic;
@@ -208,6 +209,7 @@ begin
             word        => reader_word,
             ahead       => ahead,
             ahead_addr  => ahead_addr,
+            waiting     => reader_waiting,
             req         => reader_req,
             req_addr    => reader_addr,
             done        => done,
@@ -225,7 +227,10 @@ begin
     ma <= '0' & reader_addr & "00" when reader_req = '1' else
           "110" & spu_addr when state = spu else
           '0' & ptr(20 downto 2) & "00";
-    we <= "1111" when reader_req = '0'
+    -- The reader starts nothing in these states, but may still be waiting for a
+    -- line. reader_req would say the same later in the clock, and we goes on to
+    -- the cache's acknowledge.
+    we <= "1111" when reader_waiting = '0'
                   and ((state = ram and to_device = '0') or (state = spu and to_device = '1'))
                  else "0000";
     mw <= otc when ch = ch_otc else buffer_word;

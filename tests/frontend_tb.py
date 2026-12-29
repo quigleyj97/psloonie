@@ -79,7 +79,7 @@ class Bench:
         self.burst: Burst | None = None
         self.stalled = False  # Block memory responses
         self.slowest = 0  # Maximum random delay in clocks
-        self.leads = (0,)  # Possible Burst.lead values
+        self.leads: tuple[int, ...] = (0,)  # Possible Burst.lead values
 
         self.pc = BIOS
         self.access = IDLE
@@ -174,8 +174,8 @@ class Bench:
             rd=access.rd, cached=access.cached, isolated=access.isolated,
             dma_busy=self.dma_busy, dma_req=int(self.dma is not None),
         )
-        if self.dma:
-            self._drive(dma_ma=self.dma[0], dma_we=self.dma[1], dma_mw=self.dma[2])
+        address, lanes, data = self.dma or (0, 0, 0)
+        self._drive(dma_ma=address, dma_we=lanes, dma_mw=data)
         await ReadOnly()
         self._check()
         await FallingEdge(self.dut.clk)
@@ -213,6 +213,7 @@ class Bench:
         data = int(dut.mw.value) if lanes else 0  # Undefined before the first store
         if dut.dma_ack.value == 1:
             assert not self.behind, "DMA went ahead of a store"
+            assert self.dma is not None, "an acknowledge without a DMA request"
             assert (place, lanes) == self.dma[:2]
             if lanes:
                 self.counts["dma_writes"] += 1

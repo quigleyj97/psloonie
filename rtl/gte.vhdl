@@ -195,9 +195,7 @@ architecture rtl of gte is
     signal positive         : word_array(axis);
     signal negative         : word_array(axis);
 
-    -- Yosys shares the AVSZ multiplier with the vector state and muxes its
-    -- inputs, so its operands are registered, and its product before MAC0 and
-    -- OTZ.
+    -- AVSZ registers its operands, and its product before MAC0 and OTZ.
     signal z_sum            : signed(18 downto 0);
     signal z_scale          : half;
     signal z_product        : signed(34 downto 0);
@@ -503,9 +501,8 @@ begin
                         state <= idle;
                     end if;
 
-                -- NCLIP registers its six products, then sums them: in one
-                -- clock the shared multipliers' input muxes and the adder tree
-                -- were the system clock's critical path.
+                -- NCLIP registers its six products, then sums them: both in one
+                -- clock were the system clock's critical path.
                 when clip =>
                     for i in axis loop
                         positive(i) <= low(r(r_sxy+i))*high(r(r_sxy+(i+1) mod 3));

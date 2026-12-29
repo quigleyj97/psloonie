@@ -13,6 +13,8 @@ entity dma_reader is
         word        : out unsigned(31 downto 0);
         ahead       : in std_logic;
         ahead_addr  : in unsigned(20 downto 2);
+        -- A request from an earlier clock is still waiting for done.
+        waiting     : out std_logic;
         req         : out std_logic;
         req_addr    : out unsigned(20 downto 2);
         done        : in std_logic;
@@ -77,6 +79,7 @@ begin
         line(95 downto 64) when "10",
         line(127 downto 96) when others;
 
+    waiting <= asked;
     -- One request at a time, and none while a line is still coming in.
     req <= '1' when asked = '1'
                 or (on_en = '1' and arriving = 0

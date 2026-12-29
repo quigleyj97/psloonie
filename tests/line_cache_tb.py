@@ -75,7 +75,7 @@ class Bench:
         self.burst: Burst | None = None  # The one under way
         self.stalled = False  # Set to keep the memory from answering
         self.slowest = 0  # The most clocks a burst may take
-        self.leads = (0,)  # Choices for Burst.lead
+        self.leads: tuple[int, ...] = (0,)  # Choices for Burst.lead
         self.early_reads = 0
 
     async def start(self) -> None:
@@ -175,6 +175,7 @@ class Bench:
             self._check_read(addr)
         await FallingEdge(dut.clk)
         dut.req.value = 0
+        dut.we.value = 0
         return clocks
 
     def _check_read(self, addr: int) -> None:

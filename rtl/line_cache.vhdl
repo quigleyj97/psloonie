@@ -18,8 +18,11 @@ entity line_cache is
         -- index is hashed (see slot). Otherwise full-word stores claim an entry.
         video       : in std_logic;
 
+        -- A read must hold req and addr until ack.
         req         : in std_logic;
         addr        : in unsigned(21 downto 0);
+        -- Any bit set is a store, so all must be zero without req. A store does
+        -- not wait for req itself, which arrives too late in the clock.
         we          : in std_logic_vector(15 downto 0);
         wd          : in unsigned(127 downto 0);
         ack         : out std_logic;
@@ -59,11 +62,16 @@ architecture rtl of line_cache is
     signal words            : word_array;
     signal tags             : tag_array;
     signal block_id         : unsigned(17 downto 0);
+    -- The address the tags and words were read with. A read holds its address,
+    -- so this stands in for addr, which arrives too late in the clock.
+    signal asked            : unsigned(21 downto 0);
+    signal asked_id         : unsigned(17 downto 0);
     signal buffered         : unsigned(17 downto 0);
     signal slot             : index_t;
     signal refill_slot      : index_t;
     signal sweep            : index_t;
     signal bank             : integer range 0 to 3;
+    signal asked_bank       : integer range 0 to 3;
     signal filling          : std_logic;
     signal init             : std_logic;
     signal reading          : std_logic;
@@ -74,7 +82,7 @@ architecture rtl of line_cache is
     signal flush            : std_logic;
     signal refill           : std_logic;
     signal miss             : std_logic;
-    signal swap             : std_logic;
+    signal room             : std_logic;
     signal staged           : std_logic;
     signal load_miss        : std_logic;
     signal load_staged      : std_logic;
@@ -104,6 +112,7 @@ architecture rtl of line_cache is
 begin
     store <= '1' when we /= x"0000" else '0';
     block_id <= addr(21 downto 4);
+    asked_id <= asked(21 downto 4);
     -- VRAM rows are 2 KiB apart, so with a plain index rows 16 apart would
     -- share an entry and evict each other. Fold the row's upper bits in.
     slot <= sweep when init = '1' else
@@ -113,7 +122,8 @@ begin
     refill_slot <= line(10 downto 0) when video = '0' else
                    line(10 downto 7) & (line(6 downto 3) xor line(14 downto 11)) & line(2 downto 0);
     bank <= to_integer(addr(3 downto 2));
-    hit <= hits(bank);
+    asked_bank <= to_integer(asked(3 downto 2));
+    hit <= hits(asked_bank);
     line_valid <= "1111" when early = '1' or refill = '1' else hits;
     dirty <= '1' when enables /= x"0000" else '0';
     full <= '1' when enables = x"ffff" else '0';
@@ -124,8 +134,8 @@ begin
     -- queued write overlaps, the queued line, or the combiner's line.
     load_miss <= '1' when valid = '0'
                       and miss = '1'
-                      and not (staged = '1' and staged_line = block_id)
-                      and not (dirty = '1' and buffered = block_id)
+                      and not (staged = '1' and staged_line = asked_id)
+                      and not (dirty = '1' and buffered = asked_id)
                      else '0';
     load_staged <= not valid and staged and not load_miss;
     stage_free <= not staged or load_staged;
@@ -134,29 +144,27 @@ begin
     want <= '1' when dirty = '1'
                  and (full = '1'
                       or age = 15
-                      or (miss = '1' and block_id = buffered)
-                      or (req = '1' and store = '1' and block_id /= buffered))
+                      or (miss = '1' and asked_id = buffered)
+                      or (store = '1' and block_id /= buffered))
                 else '0';
     load_flush <= want and not valid and not staged and not load_miss;
     to_stage <= want and not load_flush and stage_free;
     flush <= load_flush or to_stage;
-    swap <= '1' when flush = '1'
-                 and req = '1'
-                 and store = '1'
-                 and block_id /= buffered
-                else '0';
+    -- A store to another line can start: the combiner is empty, or its line has
+    -- somewhere to go. This is flush without the read misses, which cannot come
+    -- with a store and would put the tags on the acknowledge's path.
+    room <= not dirty or not staged or not valid;
     -- After an early word nothing else starts until the line is stored:
     -- its tags are not there yet, and the refill would undo a store to it.
-    put <= '1' when req = '1'
-                and store = '1'
+    put <= '1' when store = '1'
                 and init = '0'
                 and filling = '0'
-                and (dirty = '0' or block_id = buffered or swap = '1')
+                and (room = '1' or block_id = buffered)
                else '0';
     idle <= not (dirty or valid or staged or reading or init or late);
     ack <= put or (reading and hit) or early or (refill and not filling);
     rd <= reply(32*bank+31 downto 32*bank) when early = '1' or refill = '1' else
-          words(bank);
+          words(asked_bank);
     line_words <= reply when early = '1' or refill = '1' else
                   words(3) & words(2) & words(1) & words(0);
 
@@ -169,7 +177,7 @@ begin
         signal lanes        : std_logic_vector(3 downto 0);
         signal wslot        : index_t;
     begin
-        hits(i) <= '1' when tags(i) = ('1' & addr(21 downto 15)) else '0';
+        hits(i) <= '1' when tags(i) = ('1' & asked(21 downto 15)) else '0';
         late_hit(i) <= '1' when late_claim(i) = '1'
                              or (forward(i) = '1' and forward_tag = late_tag)
                              or (forward(i) = '0' and tags(i) = late_tag)
@@ -215,6 +223,7 @@ begin
     process(clk)
     begin
         if rising_edge(clk) then
+            assert reset = '1' or req = '1' or store = '0' report "store without a request" severity failure;
             if init = '1' then
                 sweep <= sweep+1;
                 if sweep = 2047 then
@@ -223,6 +232,7 @@ begin
             end if;
             reading <= req and not ack and not init and not late and not filling;
             filling <= (filling or early) and not done;
+            asked <= addr;
             late <= put;
             late_slot <= slot;
             late_tag <= '1' & addr(21 downto 15);
@@ -250,9 +260,9 @@ begin
             end if;
             if load_miss = '1' then
                 valid <= '1';
-                line <= block_id;
+                line <= asked_id;
                 mask <= x"0000";
-                first_word <= addr(3 downto 2);
+                first_word <= asked(3 downto 2);
             elsif load_staged = '1' then
                 valid <= '1';
                 line <= staged_line;

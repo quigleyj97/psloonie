@@ -36,6 +36,7 @@ entity cpu_bus is
         -- The memory port.
         req         : out std_logic;
         ma          : out unsigned(21 downto 0);
+        -- Zero without req, as the cache needs.
         we          : out std_logic_vector(3 downto 0);
         mw          : out unsigned(31 downto 0);
         ack         : in std_logic
@@ -69,7 +70,8 @@ begin
     we <= dma_we when dma_owner = '1' else
           queue_lanes when queued = '1' else
           "0000" when fetching = '1' else
-          data_we;
+          data_we when data_req = '1' else
+          "0000";
     mw <= dma_mw when dma_owner = '1' else
           queue_data when queued = '1' else
           data_mw;

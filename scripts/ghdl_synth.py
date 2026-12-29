@@ -24,6 +24,9 @@ Generator parameters:
     arch:     yosys synth_<arch> target (default "ecp5")
     std:      VHDL standard passed to GHDL (default "08")
     generics: optional mapping of top-level generic -> value
+    unshared: optional list of entities whose multipliers each get their own DSP
+              block (ecp5 only). Otherwise yosys may use one for several states,
+              with muxes in front of it.
 """
 
 from __future__ import annotations
@@ -78,6 +81,31 @@ def fileset_files(
     return files
 
 
+def unshare_multipliers(entity: str) -> list[str]:
+    """Return yosys commands that map the entity's multipliers to DSP blocks.
+
+    synth_ecp5 cannot be told not to share multipliers, but does not see these.
+    The mapping files and their settings are the ones it uses itself.
+    """
+    module = f"{entity}_Brtl"  # GHDL's name for the architecture rtl
+    return [
+        # Without this tidying the operands are too wide, and take several times
+        # the DSP blocks.
+        f"proc {module}",
+        f"opt {module}",
+        f"wreduce {module}",
+        f"opt_clean {module}",
+        # Fail if the module is not there, or has nothing to map.
+        f"select -assert-min 1 {module}/t:$mul",
+        (
+            "techmap -map +/mul2dsp.v -D DSP_A_MAXWIDTH=18 -D DSP_B_MAXWIDTH=18 "
+            f"-D DSP_A_MINWIDTH=2 -D DSP_B_MINWIDTH=2 -D DSP_NAME=$__MUL18X18 {module}"
+        ),
+        f"chtype -set $mul {module}/t:$__soft_mul",
+        f"techmap -map +/lattice/dsp_map_18x18.v {module}",
+    ]
+
+
 def main() -> None:
     config = yaml.safe_load(Path(sys.argv[1]).read_text())
     files_root = Path(config["files_root"])
@@ -87,6 +115,9 @@ def main() -> None:
     arch: str = params.get("arch", "ecp5")
     std = str(params.get("std", "08"))
     generics = [f"-g{k}={v}" for k, v in params.get("generics", {}).items()]
+    unshared: list[str] = params.get("unshared", [])
+    if unshared and arch != "ecp5":
+        raise ValueError(f"unshared does not support {arch}")
     sources = fileset_files(files_root / params["core"], params["filesets"])
 
     verilog = Path(f"{top}.v")
@@ -95,17 +126,18 @@ def main() -> None:
         subprocess.run(["ghdl", "-a", f"--std={std}", f"--work={library}", str(path)], check=True)
     with verilog.open("w") as out:
         subprocess.run(
-            ["ghdl", "--synth", f"--std={std}", "--out=verilog", *generics, top],
+            # Assertions become $fatal, which yosys cannot read.
+            ["ghdl", "--synth", f"--std={std}", "--no-formal", "--out=verilog", *generics, top],
             stdout=out,
             check=True,
         )
-    subprocess.run(
-        [
-            "yosys", "-q", "-l", "yosys.log", "-p",
-            f"read_verilog {verilog}; synth_{arch} -top {top} -json {netlist}",
-        ],
-        check=True,
-    )
+    commands = [f"read_verilog {verilog}"]
+    if unshared:
+        commands.append(f"hierarchy -top {top}")
+        for entity in unshared:
+            commands.extend(unshare_multipliers(entity))
+    commands.append(f"synth_{arch} -top {top} -json {netlist}")
+    subprocess.run(["yosys", "-q", "-l", "yosys.log", "-p", "; ".join(commands)], check=True)
 
     generated = {
         "name": config["vlnv"],
