@@ -1,4 +1,5 @@
 /build/
+/saves/
 /.venv/
 /fusesoc_libraries/
 __pycache__/

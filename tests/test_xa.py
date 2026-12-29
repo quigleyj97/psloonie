@@ -62,11 +62,9 @@ def test_xa_matches_model(tmp_path: Path) -> None:
     sectors, _, stim = scenario(1, ticks)
     with open(tmp_path / "sectors.hex", "w") as f:
         for data in sectors:
-            for w in range(585):
-                f.write(data[4 * w:4 * w + 4][::-1].hex() + "\n")
+            f.writelines(data[4 * w:4 * w + 4][::-1].hex() + "\n" for w in range(585))
     with open(tmp_path / "stim.txt", "w") as f:
-        for row in stim:
-            f.write(" ".join(str(x) for x in row) + "\n")
+        f.writelines(" ".join(str(x) for x in row) + "\n" for row in stim)
     run_verilog(
         toplevel="xa_tb",
         filesets=["rtl"],
