@@ -78,6 +78,9 @@ generate:
       top: ulx3s_top
       arch: ecp5
       std: "08"
+      # The muxes in front of shared multipliers were the system clock's
+      # critical path.
+      unshared: [gte]
 
 targets:
   default:
@@ -94,4 +97,16 @@ targets:
       tool: ecppack
       frontends: [nextpnr]
       arch: ecp5
-      nextpnr_options: [--85k, --package, CABGA381]
+      # --parallel-refine gives another result every time. The build fails if a
+      # clock is too slow, and may pass when run again.
+      nextpnr_options:
+        - --85k
+        - --package
+        - CABGA381
+        - --router
+        - router1
+        - --parallel-refine
+        - --placer-heap-timingweight
+        - "22"
+        - --threads
+        - "4"
