@@ -22,9 +22,85 @@ manage your Python toolchain, but this is not required. All you need is a Python
 >3.12. By default, the makefile runs `python3.12`, but you can customize this
 with the `PYTHON` env var.
 
+## Setup
+
+After running setup, you can generate a bitstream and program it to your board
+with the board connected over USB:
+
+```sh
+make synth-ulx3s
+make flash-ulx3s
+```
+
+This then makes the board ready for use. 
+
+### Formatting
+
+You'll also need to format a micro SD
+card and image it with the BIOS, a memcard save, and an optional disc image to
+boot. The prepare_card script can help with this. First, you'll need to format
+the card for FAT32:
+
+#### macOS
+
+First, find the SD card with `diskutil list`. This will show all mounted volumes
+on your device, and are numbered.
+
+Then, image it for FAT32. This erases everything on the disk previously, so back
+up any data on it like memory card saves. Replace `diskN` with your disk number
+from above.
+
+```sh
+diskutil partitionDisk diskN MBR FAT32 PSX 0
+```
+
+#### Linux
+
+First, find the card with `lsblk`. SD cards will usually have IDs like
+`/dev/sd1`. You'll then want to unmount it:
+
+```sh
+sudo umount /dev/sd1
+```
+
+You'll then need to write an MBR and format it for FAT32:
+
+```sh
+printf 'label: dos\nstart=2048, type=c\n' | sudo sfdisk --wipe always /dev/sd1
+sudo mkfs.vfat -F 32 -n PSX /dev/sd1
+```
+
+This erases everything on the disk, so back up any saved data.
+
+### Imaging
+
+After that, copy over the BIOS, disk image, and memory card.
+
+```sh
+cp SCPH1001.BIN /Volumes/PSX/BIOS.BIN # BIOS
+cp saves.mcr    /Volumes/PSX/MEMCARD1.MCR # Memory card
+cp GAME.BIN     /Volumes/PSX/DISC.BIN # Disc image
+```
+
+If you don't have a memory card image, you can generate a blank one with
+`./scripts/blank_memcard.py`.
+
+Note that the board expects the SD card to be fully defragmented. Changing files
+later could introduce fragmentation, so you should re-format the SD card before
+changing out the disk, BIOS, or memory card image.
+
+You can then unmount the SD card and insert it on the ULX3S; after which the
+board should boot. The first two onboard LEDs (LED0 and LED1) will show
+diagnostic info if the board fails to boot:
+
+| LED1, LED0 | Meaning |
+| --- | --- |
+| off, off | SDRAM fault |
+| off, on | The card has no FAT32 partition |
+| on, off | There is no valid `BIOS.BIN` |
+| on, on | A file is fragmented |
 
 ## Tasks
-
 
 - `setup` - Install dependencies and setup a virtual environment
 - `libraries` - Clone the cores that `fusesoc.conf` names, such as the CPU
