@@ -34,6 +34,10 @@ module memcard_tb;
     wire [31:0] word;
     wire write, done, sclk, mosi, miso, cs_n;
     wire waiting, ready, mismatch;
+    // The host says where the images are.
+    wire standalone=0, bios_ready=0, bios_start, bios_valid, bios_good, disc_found;
+    wire [7:0] bios_byte;
+    wire [1:0] problem;
     sd_disc drive(.sector_index(index),.sector_word(word),.sector_write(write),.sector_done(done),
         .mc_present(present),.*);
     sd_model #(512) card(sclk,cs_n,mosi,miso);

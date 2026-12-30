@@ -1,7 +1,9 @@
 `timescale 1ps/1ps
 // The whole board: the host's serial port, SDRAM, microSD card and buttons
 // around the FPGA. Only for Verilator.
-//   +letters=XXXX  what to send before the BIOS: see loader.vhdl
+//   +letters=XXXX  what to send before the BIOS: see loader.vhdl. Without them
+//                  the host stays quiet, and the board boots from +image
+//   +image=FILE    the whole microSD card, and +saves=N the memory card's block
 //   +rom=FILE      its first 8 KiB, which must match the last_line generic
 //   +crc=N         their CRC-32
 //   +disc=FILE     raw MODE2/2352 image, from 00:02:00
@@ -14,7 +16,7 @@
 // packets then tell what it saw.
 module ulx3s_tb;
     localparam int ROM_BYTES=8192, SECTOR=2352, CARD_BYTES=131072;
-    localparam int DISC_BLOCK=8, CARD_BLOCK=100;
+    localparam int DISC_BLOCK=8, SD_BLOCKS=1024;
     localparam int RESULTS='h10000, RESULT_WORDS=64;
 
     bit clk_25mhz=0;
@@ -63,7 +65,7 @@ module ulx3s_tb;
         half=chip.cells[{line[17],line[7],line[15:8],line[16],line[6],line[5:0],address[3:1]}];
     endfunction
 
-    sd_model #(400) card(sd_clk,sd_d3,sd_cmd,sd_d0);
+    sd_model #(SD_BLOCKS) card(sd_clk,sd_d3,sd_cmd,sd_d0);
 
     function automatic int open(input string path, input string mode);
         open=$fopen(path,mode);
@@ -141,7 +143,9 @@ module ulx3s_tb;
         for (int i=0;i<3;i++)
             screen[(int'(dut.v)*80+int'(dut.h[9:3]))*3+i]=dut.active ? dut.rgb24[8*(2-i)+:8] : 8'h00;
 
-    string screen_path,letters,rom_path,disc_path,card_path,picture_path;
+    string screen_path,letters,rom_path,disc_path,card_path,picture_path,image_path;
+    int card_block=100;
+    bit hosted;
     byte unsigned rom[0:ROM_BYTES-1];
     byte unsigned image[0:200*512-1];
     byte unsigned saves[0:CARD_BYTES-1];
@@ -149,15 +153,23 @@ module ulx3s_tb;
     int file,number,size;
     longint sum_l=0,sum_r=0;
     initial begin
-        if (!$value$plusargs("letters=%s",letters) || !$value$plusargs("rom=%s",rom_path)
-            || !$value$plusargs("crc=%d",crc)) $fatal(1,"Nothing to send");
-        file=open(rom_path,"rb");
-        if ($fread(rom,file)!=ROM_BYTES) $fatal(1,"The ROM is not 8 KiB");
+        hosted=$value$plusargs("letters=%s",letters)!=0;
+        if (hosted) begin
+            if (!$value$plusargs("rom=%s",rom_path) || !$value$plusargs("crc=%d",crc)) $fatal(1,"Nothing to send");
+            file=open(rom_path,"rb");
+            if ($fread(rom,file)!=ROM_BYTES) $fatal(1,"The ROM is not 8 KiB");
+        end else begin
+            if (!$value$plusargs("image=%s",image_path) || !$value$plusargs("saves=%d",card_block))
+                $fatal(1,"Nothing to boot from");
+            file=open(image_path,"rb");
+            size=$fread(card.mem,file);
+            for (int i=0;i<size/512;i++) card.written[i]=1;
+        end
         if ($value$plusargs("keys=%d",number)) btn[6:1]=6'(number);
         if ($value$plusargs("disc=%s",disc_path)) begin
             disc=open(disc_path,"rb");
             size=$fread(image,disc);
-            if (DISC_BLOCK*512+size>CARD_BLOCK*512) $fatal(1,"The disc is too large");
+            if (DISC_BLOCK*512+size>card_block*512) $fatal(1,"The disc is too large");
             for (int i=0;i<size;i++) begin
                 card.mem[DISC_BLOCK*512+i]=image[i]; card.written[DISC_BLOCK+i/512]=1;
             end
@@ -166,18 +178,22 @@ module ulx3s_tb;
             file=open(card_path,"rb");
             if ($fread(saves,file)!=CARD_BYTES) $fatal(1,"The memory card is not 128 KiB");
             $fclose(file);
-            foreach (saves[i]) begin card.mem[CARD_BLOCK*512+i]=saves[i]; card.written[CARD_BLOCK+i/512]=1; end
+            foreach (saves[i]) begin card.mem[card_block*512+i]=saves[i]; card.written[card_block+i/512]=1; end
         end
 
         wait(led[5]);
         if (led!=8'h20) $fatal(1,"LEDs %02x when the SDRAM is ready",led);
         if (wifi_en || !wifi_gpio0) $fatal(1,"The ESP32 is not held in reset");
         #1000000;
-        for (int i=0;i<4;i++) send(letters[i]);
-        foreach (rom[i]) send(rom[i]);
-        send4(crc);
-        #1000000 if (!led[7]) $fatal(1,"LEDs %02x after the BIOS",led);
-        if (letters=="PSCF" || letters=="PSCS") bit_time=1000000.0/3;
+        if (hosted) begin
+            for (int i=0;i<4;i++) send(letters[i]);
+            foreach (rom[i]) send(rom[i]);
+            send4(crc);
+            #1000000 if (!led[7]) $fatal(1,"LEDs %02x after the BIOS",led);
+        end else begin
+            wait(led[7] || led[6]) if (led[6]) $fatal(1,"LEDs %02x after the card",led);
+        end
+        if (!hosted || letters=="PSCF" || letters=="PSCS") bit_time=1000000.0/3;
         // Join in between two packets.
         if (letters!="PSX!") begin
             @(dut.link.packet_index); wait(dut.link.packet_index==0); wait(dut.link.tx_bits==0);
@@ -187,8 +203,8 @@ module ulx3s_tb;
         fork
             if (letters=="PSCS") begin
                 do @received; while (!packet[3][2]);
-                send4("MSSP"); send4(DISC_BLOCK); send4(CARD_BLOCK);
-            end else if (letters!="PSX!") begin
+                send4("MSSP"); send4(DISC_BLOCK); send4(card_block);
+            end else if (hosted && letters!="PSX!") begin
                 number=0;
                 forever begin
                     @received;
@@ -218,16 +234,17 @@ module ulx3s_tb;
         $display("served %0d",served);
         for (int i=0;i<RESULT_WORDS;i++) $display("result %0d %04x%04x",i,half(RESULTS+4*i+2),half(RESULTS+4*i));
         if (card_path!="") begin
-            foreach (saves[i]) saves[i]=card.mem[CARD_BLOCK*512+i];
+            foreach (saves[i]) saves[i]=card.mem[card_block*512+i];
             file=open(card_path,"wb");
             foreach (saves[i]) $fwrite(file,"%c",saves[i]);
             $fclose(file);
         end
 
-        // PWR starts over, and asks for the BIOS again.
+        // PWR starts over, and asks for the BIOS again or finds it on the card.
         btn[0]=0; #1000000 if (led[7]) $fatal(1,"PWR does nothing");
         btn[0]=1;
         wait(led[5]) if (led!=8'h20) $fatal(1,"LEDs %02x after PWR",led);
+        if (!hosted) begin wait(led[7] || led[6]) if (led[6]) $fatal(1,"LEDs %02x after PWR and the card",led); end
         $display("PASS");
         $finish;
     end

@@ -14,6 +14,10 @@ module sd_blocks_tb;
     wire [8:0] mc_index;
     reg mc_request=0, mc_write=0;
     reg [7:0] mc_block=0, mc_rd=0;
+    // The host says where the images are.
+    wire standalone=0, bios_ready=0, bios_start, bios_valid, bios_good, disc_found;
+    wire [7:0] bios_byte;
+    wire [1:0] problem;
     sd_disc dut(.*);
     sd_model #(512) card(sclk,cs_n,mosi,miso);
 

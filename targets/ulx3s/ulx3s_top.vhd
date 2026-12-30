@@ -2,11 +2,15 @@ library ieee;
 use ieee.std_logic_1164.all;
 use ieee.numeric_std.all;
 
--- The console on a ULX3S v3.1.x with an 85F. The host sends the BIOS over US1
--- after each reset: see loader.vhdl, disc_link.vhdl and sd_disc.vhdl.
+-- The console on a ULX3S v3.1.x with an 85F. After each reset it takes the BIOS,
+-- the disc and the memory card from microSD: see sd_disc.vhdl. If there is no
+-- such card, it waits for one, or for a host that sends the BIOS over US1: see
+-- loader.vhdl and disc_link.vhdl.
 --
 -- LEDs until the BIOS is in memory:
 --   7 off, 6 a check failed, 5 SDRAM ready, 4 USB gamepad found, 3-0 progress
+--   or, with 6 on: 0 the memory, and 1 to 3 the microSD card (see problem in
+--   sd_disc.vhdl)
 -- and from then on:
 --   7 on, 6 the BIOS started its shell, 5 display on, 4 a line or sound sample
 --   was late, 3-0 the POST code, or with a memory card: 1 saving, 0 on
@@ -132,6 +136,17 @@ architecture rtl of ulx3s_top is
     signal disc_on_sd       : std_logic;
     signal link_reset       : std_logic;
     signal card_reset       : std_logic;
+    signal hosted           : std_logic;
+    signal standalone       : std_logic;
+    signal bios_start       : std_logic;
+    signal bios_valid       : std_logic;
+    signal bios_byte        : unsigned(7 downto 0);
+    signal bios_ready       : std_logic;
+    signal bios_good        : std_logic;
+    signal disc_found       : std_logic;
+    signal card_problem     : unsigned(1 downto 0);
+    signal boot_failed      : std_logic;
+    signal boot_leds        : unsigned(3 downto 0);
     signal sd_status        : unsigned(7 downto 0);
 
     -- The memory, for the loader until the BIOS is there and then the console.
@@ -354,6 +369,13 @@ begin
             reset       => loader_reset,
             rx_valid    => rx_valid,
             rx_byte     => rx_byte,
+            card_start  => bios_start,
+            card_valid  => bios_valid,
+            card_byte   => bios_byte,
+            card_ready  => bios_ready,
+            card_good   => bios_good,
+            card_disc   => disc_found,
+            hosted      => hosted,
             req         => load_req,
             line        => load_line,
             mask        => load_mask,
@@ -523,8 +545,12 @@ begin
     audio_l <= dac_output(dac_l);
     audio_r <= dac_output(dac_r);
 
-    link_reset <= not (loaded and disc);
-    card_reset <= link_reset or not disc_on_sd;
+    -- Packets go out unless the host asked for a console without a disc.
+    link_reset <= not (loaded and (disc or disc_on_sd));
+    -- The card starts by itself. If the host is first, it stops, and starts
+    -- again if the disc is on it.
+    standalone <= not hosted;
+    card_reset <= loader_reset or (hosted and (link_reset or not disc_on_sd));
 
     link : entity work.disc_link
         port map (
@@ -557,9 +583,20 @@ begin
         );
 
     card : entity work.sd_disc
+        generic map (
+            bios_blocks     => (last_line+1)/32
+        )
         port map (
             clk             => clk,
             reset           => card_reset,
+            standalone      => standalone,
+            bios_start      => bios_start,
+            bios_valid      => bios_valid,
+            bios_byte       => bios_byte,
+            bios_ready      => bios_ready,
+            bios_good       => bios_good,
+            disc_found      => disc_found,
+            problem         => card_problem,
             rx_valid        => rx_valid,
             rx_byte         => rx_byte,
             waiting         => card_waiting,
@@ -625,7 +662,9 @@ begin
         end if;
     end process;
 
+    boot_failed <= '1' when load_failed = '1' or card_problem /= 0 else '0';
+    boot_leds <= "00" & card_problem when boot_failed = '1' else load_progress;
     low_leds <= "00" & saving & '1' when mc_present = '1' else std_logic_vector(post(3 downto 0));
     led <= '1' & shell & not blank & late & low_leds when loaded = '1' else
-           '0' & load_failed & initialized & usb_connected & std_logic_vector(load_progress);
+           '0' & boot_failed & initialized & usb_connected & std_logic_vector(boot_leds);
 end architecture;

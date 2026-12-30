@@ -10,6 +10,10 @@ module sd_disc_tb;
     wire [9:0] index;
     wire [31:0] word;
     wire write, done, waiting, ready, mismatch, sclk, mosi, miso, cs_n, mc_present;
+    // The host says where the images are.
+    wire standalone=0, bios_ready=0, bios_start, bios_valid, bios_good, disc_found;
+    wire [7:0] bios_byte;
+    wire [1:0] problem;
     sd_disc dut(.sector_index(index),.sector_word(word),.sector_write(write),.sector_done(done),
         .mc_request(1'b0),.mc_write(1'b0),.mc_block(8'b0),.mc_index(),.mc_we(),.mc_wd(),.mc_rd(8'b0),
         .mc_done(),.mc_failed(),.*);

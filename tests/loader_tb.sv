@@ -1,5 +1,5 @@
 `timescale 1ns/1ps
-// Two lines of BIOS from the host's serial port to a model of the SDRAM.
+// Two lines of BIOS from the microSD card or the host's serial port to a model of the SDRAM.
 module loader_tb;
     localparam CRC=32'hcecee288; // Of the bytes 0 to 15
     localparam [31:0] PSX_ALONE="!XSP", DISC="DCSP", DISC_FAST="FCSP", DISC_SD="SCSP";
@@ -17,6 +17,9 @@ module loader_tb;
     wire [12:0] a;
     wire [1:0] ba,dqm;
     reg corrupt=0;
+    reg card_start=0,card_valid=0,card_good=0,card_disc=0;
+    reg [7:0] card_byte=0;
+    wire card_ready,hosted;
     uart_rx receiver(.clk(clk),.reset(reset),.fast(fast && loaded),.rx(rx),.valid(rx_valid),.octet(rx_byte));
     loader dut(.reset(reset || !initialized),.*);
     sdram_controller ram(.mem_reset(reset),.word(2'b0),.tap(2'b0),
@@ -46,8 +49,25 @@ module loader_tb;
         begin
             reset=1; repeat(5) @(negedge clk); reset=0;
             wait(initialized); repeat(5) @(negedge clk);
-            if(loaded || failed || disc || sd || fast) $fatal(1,"Reset");
+            if(loaded || failed || disc || sd || fast || hosted) $fatal(1,"Reset");
         end
+    endtask
+
+    // The first of the same bytes from the card, as fast as the loader takes them.
+    task card_bios(input integer count);
+        begin
+            card_start=1; @(negedge clk); card_start=0;
+            for(integer i=0;i<count;i=i+1) begin
+                while(!card_ready) @(negedge clk);
+                card_byte=i; card_valid=1; @(negedge clk); card_valid=0;
+            end
+            repeat(100) @(negedge clk);
+        end
+    endtask
+    task check_memory;
+        // Line 38001h is in bank {line[17],line[7]}=2, row 202h, from column 8.
+        for(integer i=0;i<16;i=i+1)
+            if(chip.cells['h140400+i]!=={8'(2*i+1),8'(2*i)}) $fatal(1,"Halfword %0d is %x",i,chip.cells['h140400+i]);
     endtask
 
     localparam GOOD=32'h91267e8a;
@@ -66,9 +86,30 @@ module loader_tb;
         send("P"); send("S"); send("C");
         bios(PSX_ALONE,GOOD);
         if(!loaded || failed || disc || sd || fast) $fatal(1,"PSX!");
-        // Line 38001h is in bank {line[17],line[7]}=2, row 202h, from column 8.
-        for(integer i=0;i<16;i=i+1)
-            if(chip.cells['h140400+i]!=={8'(2*i+1),8'(2*i)}) $fatal(1,"Halfword %0d is %x",i,chip.cells['h140400+i]);
+        check_memory;
+
+        // The card, with the host sending in between. It starts over in the
+        // middle of a line, and once more after the last byte.
+        restart; card_disc=1;
+        card_bios(21);
+        send4(PSX_ALONE); if(hosted || loaded) $fatal(1,"The host interrupted the card");
+        card_bios(32); if(loaded || failed || card_ready) $fatal(1,"Did not wait for the card's check");
+        card_bios(32); card_good=1; repeat(2) @(negedge clk);
+        if(!loaded || !disc || !sd || !fast || hosted) $fatal(1,"Card");
+        check_memory;
+        card_good=0; card_disc=0; restart; card_bios(32); card_good=1; repeat(2) @(negedge clk);
+        if(!loaded || disc || !sd) $fatal(1,"Card without a disc");
+        // Memory that fails is not the card's fault. The host may try.
+        card_good=0; restart; corrupt=1; card_bios(32); corrupt=0; card_good=1; repeat(2) @(negedge clk);
+        if(loaded || !failed) $fatal(1,"Accepted corrupt memory from the card");
+        card_good=0; send4(PSX_ALONE); repeat(2) @(negedge clk);
+        if(failed || !hosted) $fatal(1,"The host cannot take over");
+        // Once the host was first, the card is ignored.
+        card_start=1; @(negedge clk); card_start=0; if(card_ready) $fatal(1,"The card interrupted the host");
+        for(integer i=0;i<32;i=i+1) send(i);
+        send4(GOOD); repeat(40) @(negedge clk);
+        if(!loaded || sd || disc) $fatal(1,"Host after the card");
+
         restart; bios(DISC,GOOD);
         if(!loaded || !disc || sd || fast) $fatal(1,"PSCD");
         restart; bios(DISC_SD,GOOD);

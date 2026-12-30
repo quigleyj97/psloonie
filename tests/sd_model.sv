@@ -36,16 +36,31 @@ module sd_model #(parameter blocks=4096) (input sclk, cs_n, mosi, output miso);
     // Or answer CMD18 with an error although the read starts, or replace a data
     // token with an error, that many times.
     integer garble=0, spoil=0;
+    // Or send a wrong CRC after that many more blocks.
+    integer damage=0;
+    function [15:0] crc16(input [15:0] crc, input [7:0] b);
+        begin
+            crc16={crc[7:0],crc[15:8]}^b;
+            crc16=crc16^crc16[7:4];
+            crc16=crc16^(crc16<<12);
+            crc16=crc16^(crc16[7:0]<<5);
+        end
+    endfunction
     // SDHC cards count blocks. Older ones count bytes, and the oldest do not
     // know CMD8.
     reg sdhc=1, version2=1;
     task queue_block(input [31:0] b);
         integer i;
+        reg [15:0] crc;
         begin
+            crc=0;
             for (i=0;i<seek;i=i+1) put(8'hff);
             if (spoil) begin spoil=spoil-1; put(8'h08); end else put(8'hfe);
-            for (i=0;i<512;i=i+1) put(peek(b*512+i));
-            put(8'h12); put(8'h34);
+            for (i=0;i<512;i=i+1) begin
+                put(peek(b*512+i)); crc=crc16(crc,peek(b*512+i));
+            end
+            if (damage) begin damage=damage-1; if (damage==0) crc=crc^16'h0100; end
+            put(crc[15:8]); put(crc[7:0]);
             reads=reads+1;
         end
     endtask

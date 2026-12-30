@@ -1,7 +1,7 @@
 """The ULX3S top level, with models of what is on the board around it.
 
-The program is sent as the BIOS over the serial port. It uses each device that
-the top level connects, once.
+The program is the BIOS, sent over the serial port or on the microSD card. It
+uses each device that the top level connects, once.
 """
 
 import random
@@ -12,6 +12,7 @@ import zlib
 from pathlib import Path
 
 import pytest
+from fat32 import Card
 from harness import ROOT, build_verilator
 from mips import S0, S1, SHELL, T0, T2
 from test_psx import (
@@ -138,14 +139,15 @@ def write_card(p, frame, data):
     sio_exchange(p, 0, "card", last=True)
 
 
-@pytest.mark.parametrize("letters", ("PSX!", "PSCD", "PSCF", "PSCS"))
+# With "card" the host sends nothing.
+@pytest.mark.parametrize("letters", ("PSX!", "PSCD", "PSCF", "PSCS", "card"))
 def test_ulx3s(simulator, tmp_path, letters):
     rng = random.Random(letters)
     sectors = [bytes([0, 0, 8, 0] * 2) + rng.randbytes(2328) for _ in range(8)]
     saves = bytearray(rng.randbytes(128 * 1024))
     saves[:128] = b"MC" + bytes(125) + bytes([ord("M") ^ ord("C")])
     save = rng.randbytes(128)
-    paths = {name: tmp_path / name for name in ("rom", "disc", "card", "picture", "screen")}
+    paths = {name: tmp_path / name for name in ("rom", "disc", "card", "picture", "screen", "image")}
 
     p = Test()
     # From the middle of a line: the memory answers with that word first.
@@ -155,7 +157,7 @@ def test_ulx3s(simulator, tmp_path, letters):
     read_pad(p)
     if letters != "PSX!":
         read_sector(p)
-    if letters == "PSCS":
+    if letters in ("PSCS", "card"):
         # The top level drives LED0 from here on.
         write_card(p, 201, save)
     # Stay at the shell's entry.
@@ -168,10 +170,19 @@ def test_ulx3s(simulator, tmp_path, letters):
     disc_image(paths["disc"], sectors)
     paths["card"].write_bytes(saves)
 
+    if letters == "card":
+        card = Card()
+        card.add("MEMCARD1MCR", bytes(saves))
+        card.add("BIOS    BIN", rom[:ROM_BYTES])
+        card.add("DISC    BIN", paths["disc"].read_bytes())
+        paths["image"].write_bytes(card.image())
+        source = {"image": paths["image"], "saves": card.starts["MEMCARD1MCR"]}
+    else:
+        source = {"rom": paths["rom"], "crc": zlib.crc32(rom[:ROM_BYTES]), "letters": letters, "disc": paths["disc"]}
+
     options = {
-        **paths,
-        "letters": letters,
-        "crc": zlib.crc32(rom[:ROM_BYTES]),
+        **source,
+        **{name: paths[name] for name in ("card", "picture", "screen")},
         "keys": FIRE1 | FIRE2 | UP | LEFT if letters != "PSCF" else FIRE1 | DOWN | RIGHT,
     }
     done = subprocess.run(
@@ -200,7 +211,7 @@ def test_ulx3s(simulator, tmp_path, letters):
     # Running, in the shell, display on, nothing late.
     leds = int(re.search(r"leds (\w+)", done.stdout)[1], 16)
     # Then the memory card and its save, or the POST code.
-    assert leds == (0xE3 if letters == "PSCS" else 0xE7)
+    assert leds == (0xE3 if letters in ("PSCS", "card") else 0xE7)
     served = int(re.search(r"served (\d+)", done.stdout)[1])
     assert (served > 0) == (letters in ("PSCD", "PSCF"))
 
@@ -212,7 +223,7 @@ def test_ulx3s(simulator, tmp_path, letters):
         for i in (0, 1, 511):
             assert results[f"sector {i}"] == struct.unpack_from("<I", sectors[5], 8 + 4 * i)[0]
         check_packets(paths["picture"].read_bytes(), letters)
-    if letters == "PSCS":
+    if letters in ("PSCS", "card"):
         assert results["card"] == ord("G")
         saves[128 * 201 : 128 * 202] = save
     assert paths["card"].read_bytes() == saves
@@ -229,7 +240,7 @@ def check_packets(data, letters):
         assert flags & 0xFE == (0x04 if letters == "PSCD" else 0x84)
         assert (mode, post) == (0x01, 0x07)
         assert SHELL & 0x1F_FFFF <= pc <= (SHELL & 0x1F_FFFF) + 8
-        if letters == "PSCS":
+        if letters in ("PSCS", "card"):
             assert status == 0x1A  # Ready, with a memory card
         for x, y, pixel in ((n % 160, n // 160, packet[16 + n - at]) for n in range(at, at + 64)):
             quadrant = (x >= 80, y >= 60)
